@@ -1,0 +1,7 @@
+build/
+.cache/
+*.png
+*.log
+*.swp
+.DS_Store
+compile_commands.json
