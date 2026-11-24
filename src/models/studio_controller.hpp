@@ -11,6 +11,7 @@
 #include "core/solve_snapshot.hpp"
 #include "core/solver_worker.hpp"
 #include "models/combo_table_model.hpp"
+#include "models/hand_history_model.hpp"
 #include "models/range_editor.hpp"
 #include "models/range_presets.hpp"
 
@@ -76,6 +77,8 @@ class StudioController : public QObject {
   Q_PROPERTY(double oopEv READ oopEv NOTIFY solveStateChanged)
   Q_PROPERTY(double ipEv READ ipEv NOTIFY solveStateChanged)
   Q_PROPERTY(bool hasSolution READ hasSolution NOTIFY solveStateChanged)
+  Q_PROPERTY(bool hasExactComboEvs READ hasExactComboEvs NOTIFY solveStateChanged)
+  Q_PROPERTY(bool hasExactExploitability READ hasExactExploitability NOTIFY solveStateChanged)
   Q_PROPERTY(bool isNodeLocked READ isNodeLocked NOTIFY solveStateChanged)
   Q_PROPERTY(bool canNodeLock READ canNodeLock NOTIFY solveStateChanged)
   Q_PROPERTY(QString solverLogText READ solverLogText NOTIFY logChanged)
@@ -92,7 +95,9 @@ class StudioController : public QObject {
 
   // Filters & selection
   Q_PROPERTY(int selectedMadeBucket READ selectedMadeBucket NOTIFY filterStateChanged)
+  Q_PROPERTY(int selectedDrawBucket READ selectedDrawBucket NOTIFY filterStateChanged)
   Q_PROPERTY(int selectedNlheRow READ selectedNlheRow NOTIFY filterStateChanged)
+  Q_PROPERTY(bool canDrillDownStreet READ canDrillDownStreet NOTIFY solveStateChanged)
   Q_PROPERTY(int selectedNlheCol READ selectedNlheCol NOTIFY filterStateChanged)
   Q_PROPERTY(int blockerMask READ blockerMask NOTIFY filterStateChanged)
   Q_PROPERTY(QString searchQuery READ searchQuery WRITE setSearchQuery NOTIFY filterStateChanged)
@@ -102,6 +107,7 @@ class StudioController : public QObject {
   Q_PROPERTY(QVariantMap selectedComboDetail READ selectedComboDetail NOTIFY selectedComboChanged)
   Q_PROPERTY(QVariantList whyNeighbors READ whyNeighbors NOTIFY selectedComboChanged)
   Q_PROPERTY(QObject* comboTableModel READ comboTableModel CONSTANT)
+  Q_PROPERTY(QObject* handHistoryModel READ handHistoryModel CONSTANT)
   Q_PROPERTY(QObject* rangeEditor READ rangeEditor CONSTANT)
   Q_PROPERTY(QObject* oopPreviewEditor READ oopPreviewEditor CONSTANT)
   Q_PROPERTY(QObject* ipPreviewEditor READ ipPreviewEditor CONSTANT)
@@ -120,6 +126,10 @@ class StudioController : public QObject {
   void setActiveMode(int mode);
   bool solving() const noexcept { return solving_; }
   bool hasSolution() const noexcept { return snapshot_ != nullptr; }
+  bool hasExactComboEvs() const noexcept { return snapshot_ && snapshot_->has_exact_combo_evs; }
+  bool hasExactExploitability() const noexcept {
+    return snapshot_ && !(snapshot_->is_plo4 && snapshot_->start_street == 0);
+  }
   bool isNodeLocked() const noexcept { return snapshot_ && snapshot_->is_node_locked; }
   bool canNodeLock() const noexcept { return snapshot_ && snapshot_->start_street == 2; }
 
@@ -207,7 +217,9 @@ class StudioController : public QObject {
   QVariantList categoryRows() const { return category_rows_; }
 
   int selectedMadeBucket() const noexcept { return selected_made_; }
+  int selectedDrawBucket() const noexcept { return selected_draw_; }
   int selectedNlheRow() const noexcept { return selected_nlhe_row_; }
+  bool canDrillDownStreet() const noexcept { return snapshot_ && snapshot_->start_street < 2; }
   int selectedNlheCol() const noexcept { return selected_nlhe_col_; }
   int blockerMask() const noexcept { return blocker_mask_; }
   QString searchQuery() const { return search_query_; }
@@ -219,6 +231,7 @@ class StudioController : public QObject {
   QVariantMap selectedComboDetail() const { return selected_combo_detail_; }
   QVariantList whyNeighbors() const { return why_neighbors_; }
   QObject* comboTableModel() { return &combo_table_model_; }
+  QObject* handHistoryModel() { return &hand_history_model_; }
   QObject* rangeEditor() { return &range_editor_; }
   QObject* oopPreviewEditor() { return &oop_preview_editor_; }
   QObject* ipPreviewEditor() { return &ip_preview_editor_; }
@@ -235,6 +248,7 @@ class StudioController : public QObject {
   std::shared_ptr<const NodeViewData> currentNodeView() const { return node_view_; }
 
   Q_INVOKABLE void createNewTree(bool isPlo4, int street, const QString& templateName);
+  Q_INVOKABLE void openHistoricalHandInSolver(int row, int street);
   Q_INVOKABLE void returnToLauncher();
   Q_INVOKABLE void applySpotPreset(const QString& presetId);
   Q_INVOKABLE void applyIndividualRange(bool isIp, const QString& rangeStr);
@@ -261,6 +275,8 @@ class StudioController : public QObject {
   Q_INVOKABLE void navigateToAction(int actionIndex);
   Q_INVOKABLE void navigateToBreadcrumb(int depth);
   Q_INVOKABLE void selectMadeCategory(int madeBucket);
+  Q_INVOKABLE void selectDrawCategory(int drawBucket);
+  Q_INVOKABLE void drillDownNextStreet(const QString& runoutCard);
   Q_INVOKABLE void selectNlheCell(int row, int col);
   Q_INVOKABLE void setHoveredNlheCell(int row, int col);
   Q_INVOKABLE void toggleBlockerFlag(int flagBit);
@@ -297,6 +313,7 @@ class StudioController : public QObject {
   QThread worker_thread_;
   SolverWorker* worker_ = nullptr;
   ComboTableModel combo_table_model_;
+  HandHistoryModel hand_history_model_;
   RangeEditor range_editor_;
   RangeEditor oop_preview_editor_;
   RangeEditor ip_preview_editor_;
@@ -350,6 +367,7 @@ class StudioController : public QObject {
 
   std::vector<int32_t> tree_path_ = {0};
   int selected_made_ = -1;
+  int selected_draw_ = -1;
   int selected_nlhe_row_ = -1;
   int selected_nlhe_col_ = -1;
   int blocker_mask_ = 0;

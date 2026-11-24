@@ -29,9 +29,10 @@ void ComboTableModel::setNodeView(std::shared_ptr<const NodeViewData> view) {
   rebuildFilteredIndices();
 }
 
-void ComboTableModel::setFilter(int made_bucket, int nlhe_row, int nlhe_col, uint8_t blocker_mask,
-                                const QString& search_text, int sort_mode) {
+void ComboTableModel::setFilter(int made_bucket, int draw_bucket, int nlhe_row, int nlhe_col,
+                                uint8_t blocker_mask, const QString& search_text, int sort_mode) {
   filter_made_ = made_bucket;
+  filter_draw_ = draw_bucket;
   filter_nlhe_row_ = nlhe_row;
   filter_nlhe_col_ = nlhe_col;
   filter_blocker_ = blocker_mask;
@@ -90,6 +91,10 @@ void ComboTableModel::rebuildFilteredIndices() {
 
       if (filter_made_ >= 0 &&
           static_cast<int>(snap.semantic.made[static_cast<size_t>(i)]) != filter_made_) {
+        continue;
+      }
+      if (filter_draw_ >= 0 &&
+          static_cast<int>(snap.semantic.draw[static_cast<size_t>(i)]) != filter_draw_) {
         continue;
       }
       if (filter_blocker_ != 0 &&

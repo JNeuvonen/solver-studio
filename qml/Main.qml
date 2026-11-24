@@ -56,10 +56,11 @@ ApplicationWindow {
 
                 Item { Layout.preferredHeight: 12 }
 
-                // Primary Platform Navigation (only functional workspaces — zero empty stubs)
+                // Primary Platform Navigation (only genuinely functional workspaces)
                 Repeater {
                     model: [
-                        { label: "Solver", glyph: "◈" }
+                        { label: "Solver", glyph: "◈" },
+                        { label: "Hands", glyph: "▤" }
                     ]
                     Item {
                         Layout.fillWidth: true
@@ -173,7 +174,7 @@ ApplicationWindow {
                                   ? (studio.treeCreated
                                      ? (studio.isPlo4 ? "Pot-Limit Omaha" : "No-Limit Hold'em")
                                      : "New Solver Tree")
-                                  : ["Solver", "Solve Library", "Hand Histories", "Population Research", "Leak Trainer"][studio.navSection]
+                                  : ["Solver", "Hand Histories"][studio.navSection]
                             color: Theme.textPrimary
                             font.family: Theme.fontSans
                             font.pixelSize: 15
@@ -259,7 +260,9 @@ ApplicationWindow {
                             text: studio.errorText.length > 0 ? studio.errorText
                                 : (studio.solving ? ("Solving · Iter " + studio.iteration)
                                    : (studio.hasSolution
-                                      ? ("Converged · " + studio.exploitabilityPct.toFixed(3) + "% pot · " + studio.elapsedMs.toFixed(0) + " ms")
+                                      ? (studio.hasExactExploitability
+                                         ? ("Converged · " + studio.exploitabilityPct.toFixed(3) + "% pot · " + studio.elapsedMs.toFixed(0) + " ms")
+                                         : ("Solved (" + studio.iteration + " iters) · " + studio.elapsedMs.toFixed(0) + " ms"))
                                       : "Ready to solve"))
                             color: studio.errorText.length > 0 ? Theme.danger : Theme.textSecondary
                             font.family: Theme.fontMono
@@ -303,46 +306,11 @@ ApplicationWindow {
                     }
                 }
 
-                // SECTIONS 1..4: Clean Platform Shell Destinations
-                Item {
+                // SECTION 1: HISTORICAL HANDS & REPLAYER
+                HandsView {
                     anchors.fill: parent
-                    visible: studio.navSection !== 0
-
-                    ColumnLayout {
-                        anchors.centerIn: parent
-                        width: 480
-                        spacing: 12
-                        Text {
-                            Layout.alignment: Qt.AlignHCenter
-                            text: ["", "Pre-Solved Cloud Library", "Hand Histories & Leak Feed", "Population Research Lab", "Personalized Leak Trainer"][studio.navSection]
-                            color: Theme.textPrimary
-                            font.pixelSize: 20
-                            font.weight: Font.DemiBold
-                        }
-                        Text {
-                            Layout.fillWidth: true
-                            horizontalAlignment: Text.AlignHCenter
-                            wrapMode: Text.WordWrap
-                            color: Theme.textSecondary
-                            font.pixelSize: 13
-                            text: [
-                                "",
-                                "Instant O(1) lookups across all 1,755 strategically unique isomorphic flops. Connected directly to the Solver workspace for custom Turn/River drill-downs.",
-                                "Import GGPoker, PokerStars, and CoinPoker sessions to rank your highest-EV-loss spots and open any hand directly in the Solver.",
-                                "Compare observed population tendencies per hand category against GTO and compute 1-click GPU node-locked exploits.",
-                                "Spaced-repetition drills generated automatically from your most costly historical mistakes."
-                            ][studio.navSection]
-                        }
-                        StyledButton {
-                            Layout.alignment: Qt.AlignHCenter
-                            Layout.topMargin: 8
-                            text: "Back to Solver →"
-                            primary: true
-                            implicitWidth: 160
-                            implicitHeight: 36
-                            onClicked: studio.navSection = 0
-                        }
-                    }
+                    anchors.margins: 20
+                    visible: studio.navSection === 1
                 }
             }
         }

@@ -33,7 +33,7 @@ class ComboTableModel : public QAbstractListModel {
   QHash<int, QByteArray> roleNames() const override;
 
   void setNodeView(std::shared_ptr<const NodeViewData> view);
-  void setFilter(int made_bucket, int nlhe_row, int nlhe_col, uint8_t blocker_mask,
+  void setFilter(int made_bucket, int draw_bucket, int nlhe_row, int nlhe_col, uint8_t blocker_mask,
                  const QString& search_text, int sort_mode);
 
   int sortedIdxAt(int row) const noexcept;
@@ -49,6 +49,7 @@ class ComboTableModel : public QAbstractListModel {
   std::vector<int32_t> filtered_indices_;
 
   int filter_made_ = -1;
+  int filter_draw_ = -1;
   int filter_nlhe_row_ = -1;
   int filter_nlhe_col_ = -1;
   uint8_t filter_blocker_ = 0;

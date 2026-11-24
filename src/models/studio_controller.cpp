@@ -192,6 +192,55 @@ void StudioController::saveCustomRangePreset(const QString& name) {
   appendLog(QString("Saved custom range preset: %1").arg(name.trimmed()));
 }
 
+void StudioController::openHistoricalHandInSolver(int row, int street) {
+  const HistoricalHand* h = hand_history_model_.handAt(row);
+  if (!h) return;
+
+  stopSolve();
+  is_plo4_ = h->is_plo4;
+  int target_st = std::clamp(street, 0, 2);
+  if (target_st == 2 && h->river_card.isEmpty()) target_st = 1;
+  if (target_st == 1 && h->turn_card.isEmpty()) target_st = 0;
+  start_street_ = target_st;
+
+  snapshot_.reset();
+  node_view_.reset();
+  tree_path_.assign(1, 0);
+  selected_made_ = -1;
+  selected_draw_ = -1;
+  selected_nlhe_row_ = -1;
+  selected_nlhe_col_ = -1;
+  blocker_mask_ = 0;
+  search_query_.clear();
+  error_text_.clear();
+
+  if (const auto* sp = preset_library_.findSpotPreset(h->matched_preset_id)) {
+    oop_range_str_ = sp->oop_range;
+    ip_range_str_ = sp->ip_range;
+  }
+  pot_ = std::max(1.0, (target_st == 0) ? h->flop_pot_bb : h->final_pot_bb * 0.5);
+  stack_ = std::max(5.0, h->eff_stack_bb - pot_ * 0.5);
+
+  QStringList b = h->flop_cards;
+  if (target_st >= 1 && !h->turn_card.isEmpty()) b.push_back(h->turn_card);
+  if (target_st >= 2 && !h->river_card.isEmpty()) b.push_back(h->river_card);
+  board_str_ = b.join("");
+
+  tree_created_ = true;
+  nav_section_ = 0;
+  active_mode_ = 0;
+  emit treeCreatedChanged();
+  emit navSectionChanged();
+  emit activeModeChanged();
+  emit presetsChanged();
+  emit configChanged();
+  emit solveStateChanged();
+  emit filterStateChanged();
+  estimateTree();
+  appendLog(QString("Loaded historical hand %1 (%2 %3 on %4) into Solver.")
+                .arg(h->hand_id, h->is_plo4 ? "PLO4" : "NLHE", h->pot_type, board_str_));
+}
+
 void StudioController::returnToLauncher() {
   stopSolve();
   tree_created_ = false;
@@ -798,6 +847,38 @@ void StudioController::selectMadeCategory(int madeBucket) {
   applyComboFilter();
 }
 
+void StudioController::selectDrawCategory(int drawBucket) {
+  selected_draw_ = (selected_draw_ == drawBucket) ? -1 : drawBucket;
+  applyComboFilter();
+}
+
+void StudioController::drillDownNextStreet(const QString& runoutCard) {
+  if (!snapshot_ || snapshot_->start_street >= 2) return;
+  QString clean = runoutCard.trimmed();
+  if (clean.size() != 2) return;
+  if (boardCards().contains(clean, Qt::CaseInsensitive)) return;
+
+  // Advance street with current node pot & effective stack, appending the chosen runout card.
+  if (node_view_) {
+    pot_ = static_cast<double>(node_view_->pot);
+    stack_ = static_cast<double>(node_view_->eff_stack);
+  }
+  start_street_ = std::min(2, snapshot_->start_street + 1);
+  board_str_ = boardCards().join("") + clean;
+  tree_path_.assign(1, 0);
+  selected_made_ = -1;
+  selected_draw_ = -1;
+  selected_nlhe_row_ = -1;
+  selected_nlhe_col_ = -1;
+  emit configChanged();
+  emit filterStateChanged();
+  appendLog(QString("Drilling down to %1 with runout %2 (Pot %3, Stack %4)...")
+                .arg(start_street_ == 1 ? "Turn" : "River", clean)
+                .arg(pot_, 0, 'f', 1)
+                .arg(stack_, 0, 'f', 1));
+  startSolve();
+}
+
 void StudioController::selectNlheCell(int row, int col) {
   selected_nlhe_row_ = row;
   selected_nlhe_col_ = col;
@@ -824,6 +905,7 @@ void StudioController::setSortMode(int m) {
 
 void StudioController::clearFilters() {
   selected_made_ = -1;
+  selected_draw_ = -1;
   selected_nlhe_row_ = -1;
   selected_nlhe_col_ = -1;
   blocker_mask_ = 0;
@@ -839,6 +921,10 @@ QString StudioController::activeFilterSummary() const {
   if (selected_made_ >= 0) {
     parts.push_back(QString::fromLatin1(
         solver::made_bucket_name(static_cast<solver::MadeBucket>(selected_made_))));
+  }
+  if (selected_draw_ >= 0) {
+    parts.push_back(QString::fromLatin1(
+        solver::draw_bucket_name(static_cast<solver::DrawBucket>(selected_draw_))));
   }
   if (blocker_mask_ & solver::kBlockNutFlush) parts.push_back("Blocks Nut Flush");
   if (blocker_mask_ & solver::kBlockTopSet) parts.push_back("Blocks Top Set");
@@ -952,8 +1038,9 @@ void StudioController::selectCombo(int sortedIdx) {
 }
 
 void StudioController::applyComboFilter() {
-  combo_table_model_.setFilter(selected_made_, selected_nlhe_row_, selected_nlhe_col_,
-                               static_cast<uint8_t>(blocker_mask_), search_query_, sort_mode_);
+  combo_table_model_.setFilter(selected_made_, selected_draw_, selected_nlhe_row_,
+                               selected_nlhe_col_, static_cast<uint8_t>(blocker_mask_),
+                               search_query_, sort_mode_);
   emit filterStateChanged();
   if (combo_table_model_.rowCount() > 0) {
     selectCombo(combo_table_model_.sortedIdxAt(0));

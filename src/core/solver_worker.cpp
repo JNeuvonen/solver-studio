@@ -138,8 +138,53 @@ solver::SemanticTable classify_flop_hands(const std::array<solver::Card, 3>& boa
     bool has_overpair = false;
     bool has_flush = false;
     int suit_cnt[4] = {0, 0, 0, 0};
-    for (int j = 0; j < k; ++j) suit_cnt[hs[static_cast<size_t>(j)]]++;
+    bool has_ace_of_suit[4] = {false, false, false, false};
+    for (int j = 0; j < k; ++j) {
+      suit_cnt[hs[static_cast<size_t>(j)]]++;
+      if (hr[static_cast<size_t>(j)] == 12) has_ace_of_suit[hs[static_cast<size_t>(j)]] = true;
+    }
     if (board_mono && suit_cnt[mono_suit] >= 2) has_flush = true;
+
+    // Detect two-tone flop flush draws (Nut FD vs Non-Nut FD)
+    int bsuit_cnt[4] = {0, 0, 0, 0};
+    for (int b = 0; b < 3; ++b) bsuit_cnt[bs[static_cast<size_t>(b)]]++;
+    int fd_suit = -1;
+    for (int s = 0; s < 4; ++s) {
+      if (bsuit_cnt[s] == 2) fd_suit = s;
+    }
+    if (fd_suit >= 0 && suit_cnt[fd_suit] >= 2) {
+      // Check if Ace of fd_suit is on board (then King is nut FD)
+      bool ace_on_board = false;
+      bool king_in_hand = false;
+      for (int b = 0; b < 3; ++b) {
+        if (solver::card_suit(board[static_cast<size_t>(b)]) == fd_suit &&
+            solver::card_rank(board[static_cast<size_t>(b)]) == 12) {
+          ace_on_board = true;
+        }
+      }
+      for (int j = 0; j < k; ++j) {
+        if (hs[static_cast<size_t>(j)] == fd_suit && hr[static_cast<size_t>(j)] == 11) {
+          king_in_hand = true;
+        }
+      }
+      bool is_nut_fd = has_ace_of_suit[fd_suit] || (ace_on_board && king_in_hand);
+      sem.draw[i] = is_nut_fd ? solver::DrawBucket::NutFD : solver::DrawBucket::NonNutFD;
+    } else if (k == 4) {
+      // Quick wrap/OESD heuristic on flop for PLO4
+      uint16_t rmask = 0;
+      for (int b = 0; b < 3; ++b) rmask |= uint16_t{1} << br[static_cast<size_t>(b)];
+      for (int j = 0; j < 4; ++j) rmask |= uint16_t{1} << hr[static_cast<size_t>(j)];
+      int max_run = 0, cur_run = 0;
+      for (int r = 0; r < 13; ++r) {
+        if (rmask & (uint16_t{1} << r)) {
+          ++cur_run;
+          max_run = std::max(max_run, cur_run);
+        } else {
+          cur_run = 0;
+        }
+      }
+      if (max_run >= 4) sem.draw[i] = solver::DrawBucket::OESD_Wrap8;
+    }
 
     for (int j = 0; j < k; ++j) {
       for (int b = 0; b < 3; ++b) {
@@ -662,7 +707,7 @@ void SolverWorker::runSolve(const SolveRequest& req) {
       auto avg = gpu_solver.get_average_strategy();
       bool is_last = (done >= req.target_iterations);
       double exp_pct = emit_snapshot(avg, done, is_last, gpu_solver.vram_bytes());
-      if (!has_lock && exp_pct <= req.target_exploitability_pct) {
+      if (!has_lock && req.rake_rate <= 1e-6f && exp_pct <= req.target_exploitability_pct) {
         if (!is_last) emit_snapshot(avg, done, true, gpu_solver.vram_bytes());
         break;
       }
@@ -683,7 +728,7 @@ void SolverWorker::runSolve(const SolveRequest& req) {
     auto avg = cpu_solver.get_average_strategy();
     bool is_last = (done >= req.target_iterations);
     double exp_pct = emit_snapshot(avg, done, is_last, 0);
-    if (!has_lock && exp_pct <= req.target_exploitability_pct) {
+    if (!has_lock && req.rake_rate <= 1e-6f && exp_pct <= req.target_exploitability_pct) {
       if (!is_last) emit_snapshot(avg, done, true, 0);
       break;
     }

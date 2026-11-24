@@ -54,6 +54,11 @@ int main(int argc, char* argv[]) {
     }
   }
 
+  const QByteArray nav_env = qgetenv("SOLVER_STUDIO_NAV");
+  if (!nav_env.isEmpty()) {
+    controller.setNavSection(nav_env.toInt());
+  }
+
   if (!qgetenv("SOLVER_STUDIO_OPEN_RANGE_DLG").isEmpty()) {
     QTimer::singleShot(150, &app, [&]() { controller.openRangeEditor("OOP"); });
   }

@@ -1,5 +1,5 @@
 import QtQuick
-import QtQuick.Controls.Basic
+import QtQuick.Controls
 import QtQuick.Layouts
 import SolverStudio
 
@@ -24,12 +24,20 @@ ColumnLayout {
             anchors.rightMargin: 14
             spacing: 12
 
-            // Board Cards
+            // Board Cards + Runout Drill-Down trigger on Flop/Turn
             Row {
                 spacing: 4
                 Repeater {
                     model: studio.boardCards
                     CardBadge { card: modelData }
+                }
+                StyledButton {
+                    visible: studio.canDrillDownStreet
+                    text: studio.startStreet === 0 ? "+ Deal Turn" : "+ Deal River"
+                    implicitHeight: 30
+                    implicitWidth: 96
+                    active: true
+                    onClicked: runoutPopup.open()
                 }
             }
 
@@ -96,7 +104,7 @@ ColumnLayout {
                     }
                 }
                 Text {
-                    text: "Pot " + studio.nodePot.toFixed(0) + "   ·   SPR " + studio.nodeSpr.toFixed(2)
+                    text: "Pot " + Number(studio.nodePot.toFixed(1)).toString() + "   ·   SPR " + studio.nodeSpr.toFixed(2)
                           + "   ·   " + studio.totalNodeCombos.toFixed(studio.isPlo4 ? 0 : 1) + " combos"
                     color: Theme.textSecondary
                     font.family: Theme.fontMono
@@ -276,9 +284,29 @@ ColumnLayout {
                         font.weight: Font.DemiBold
                     }
                     Item { Layout.fillWidth: true }
-                    // Blocker filter pills (essential for PLO)
+                    // Draw filter pills on Flop/Turn, Blocker filter pills on River
                     Row {
                         spacing: 6
+                        visible: studio.startStreet < 2
+                        Repeater {
+                            model: [
+                                { label: "Nut FD", id: 6 },
+                                { label: "Non-Nut FD", id: 5 },
+                                { label: "Wrap / OESD", id: 3 },
+                                { label: "No Draw", id: 0 }
+                            ]
+                            StyledButton {
+                                text: modelData.label
+                                implicitHeight: 26
+                                active: studio.selectedDrawBucket === modelData.id
+                                onClicked: studio.selectDrawCategory(modelData.id)
+                            }
+                        }
+                    }
+
+                    Row {
+                        spacing: 6
+                        visible: studio.startStreet === 2
                         StyledButton {
                             text: "Blocks Nut Flush"
                             implicitHeight: 26
@@ -403,8 +431,8 @@ ColumnLayout {
                             }
 
                             Text {
-                                text: modelData.ev.toFixed(1)
-                                color: Theme.positive
+                                text: studio.hasExactComboEvs ? modelData.ev.toFixed(1) : "—"
+                                color: studio.hasExactComboEvs ? Theme.positive : Theme.textMuted
                                 font.family: Theme.fontMono
                                 font.pixelSize: 12
                                 font.weight: Font.DemiBold
@@ -500,11 +528,11 @@ ColumnLayout {
                                     font.weight: Font.Bold
                                 }
                                 Text {
-                                    text: "EV " + modelData.ev.toFixed(1)
+                                    text: studio.hasExactComboEvs ? ("EV " + modelData.ev.toFixed(1)) : ""
                                     color: Theme.textSecondary
                                     font.family: Theme.fontMono
                                     font.pixelSize: 11
-                                    Layout.preferredWidth: 58
+                                    Layout.preferredWidth: studio.hasExactComboEvs ? 58 : 0
                                     horizontalAlignment: Text.AlignRight
                                 }
                             }
@@ -562,6 +590,7 @@ ColumnLayout {
                             onClicked: root.showWhyDiff = !root.showWhyDiff
                         }
                         Text {
+                            visible: studio.hasExactComboEvs
                             text: "EV " + (studio.selectedComboDetail.ev || 0).toFixed(2)
                             color: Theme.positive
                             font.family: Theme.fontMono
@@ -570,15 +599,17 @@ ColumnLayout {
                         }
                     }
 
-                    RowLayout {
+                    Row {
                         visible: !root.showWhyDiff
                         Layout.fillWidth: true
+                        Layout.preferredHeight: 44
                         spacing: 6
+                        property int actCount: (studio.selectedComboDetail.actions || []).length
                         Repeater {
                             model: studio.selectedComboDetail.actions || []
                             Rectangle {
-                                Layout.fillWidth: true
-                                Layout.preferredHeight: 42
+                                width: parent.actCount > 0 ? Math.max(54, (parent.width - parent.spacing * (parent.actCount - 1)) / parent.actCount) : 64
+                                height: 42
                                 radius: Theme.radiusSm
                                 color: Theme.bgElevated
                                 border.width: 1
@@ -586,11 +617,11 @@ ColumnLayout {
                                                       Qt.color(modelData.color).g,
                                                       Qt.color(modelData.color).b, 0.45)
 
-                                ColumnLayout {
+                                Column {
                                     anchors.centerIn: parent
                                     spacing: 1
                                     Text {
-                                        Layout.alignment: Qt.AlignHCenter
+                                        anchors.horizontalCenter: parent.horizontalCenter
                                         text: modelData.label + " " + (modelData.freq * 100).toFixed(0) + "%"
                                         color: Theme.textPrimary
                                         font.family: Theme.fontMono
@@ -598,7 +629,8 @@ ColumnLayout {
                                         font.weight: Font.DemiBold
                                     }
                                     Text {
-                                        Layout.alignment: Qt.AlignHCenter
+                                        visible: studio.hasExactComboEvs
+                                        anchors.horizontalCenter: parent.horizontalCenter
                                         text: "EV " + modelData.ev.toFixed(1)
                                         color: Theme.textSecondary
                                         font.family: Theme.fontMono
@@ -781,12 +813,95 @@ ColumnLayout {
                                 }
 
                                 Text {
-                                    text: ev.toFixed(1)
-                                    color: Theme.textSecondary
+                                    text: studio.hasExactComboEvs ? ev.toFixed(1) : "—"
+                                    color: studio.hasExactComboEvs ? Theme.textSecondary : Theme.textMuted
                                     font.family: Theme.fontMono
                                     font.pixelSize: 11
                                     Layout.preferredWidth: 44
                                     horizontalAlignment: Text.AlignRight
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 4x13 Runout Card Drill-Down Popover (Flop -> Turn, Turn -> River)
+    Popup {
+        id: runoutPopup
+        modal: true
+        dim: true
+        anchors.centerIn: Overlay.overlay
+        width: 560
+        padding: 18
+
+        readonly property var suits: [
+            { code: "s", glyph: "♠", color: Theme.suitSpade },
+            { code: "h", glyph: "♥", color: Theme.suitHeart },
+            { code: "d", glyph: "♦", color: Theme.suitDiamond },
+            { code: "c", glyph: "♣", color: Theme.suitClub }
+        ]
+
+        background: Rectangle {
+            color: Theme.bgSurface
+            radius: Theme.radiusLg
+            border.width: 1
+            border.color: Theme.borderDefault
+        }
+
+        ColumnLayout {
+            anchors.fill: parent
+            spacing: 12
+
+            RowLayout {
+                Layout.fillWidth: true
+                Text {
+                    text: studio.startStreet === 0 ? "Deal Turn Card & Solve Subgame" : "Deal River Card & Solve Subgame"
+                    color: Theme.textPrimary; font.pixelSize: 14; font.weight: Font.DemiBold
+                }
+                Item { Layout.fillWidth: true }
+                StyledButton { text: "Cancel"; implicitWidth: 68; implicitHeight: 26; onClicked: runoutPopup.close() }
+            }
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 6
+                Repeater {
+                    model: runoutPopup.suits
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 4
+                        property var suitObj: modelData
+                        Repeater {
+                            model: root.rankChars
+                            Rectangle {
+                                property string tok: modelData + suitObj.code
+                                property bool dead: studio.boardCards.indexOf(tok) >= 0
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 34
+                                radius: Theme.radiusSm
+                                opacity: dead ? 0.22 : 1.0
+                                color: dead ? Theme.bgCanvas : (roMa.containsMouse ? Theme.accent : Theme.bgElevated)
+
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: modelData + suitObj.glyph
+                                    font.family: Theme.fontMono; font.pixelSize: 12; font.weight: Font.Bold
+                                    color: roMa.containsMouse && !dead ? "#FFFFFF" : suitObj.color
+                                }
+
+                                MouseArea {
+                                    id: roMa
+                                    anchors.fill: parent
+                                    enabled: !dead
+                                    hoverEnabled: true
+                                    cursorShape: dead ? Qt.ArrowCursor : Qt.PointingHandCursor
+                                    onClicked: {
+                                        runoutPopup.close()
+                                        studio.drillDownNextStreet(tok)
+                                    }
                                 }
                             }
                         }

@@ -27,8 +27,12 @@ qt_add_executable(solver_studio
   src/core/solve_snapshot.hpp
   src/core/solver_worker.hpp
   src/core/solver_worker.cpp
+  src/analytics/hand_history.hpp
+  src/analytics/hand_history.cpp
   src/models/combo_table_model.hpp
   src/models/combo_table_model.cpp
+  src/models/hand_history_model.hpp
+  src/models/hand_history_model.cpp
   src/models/range_editor.hpp
   src/models/range_editor.cpp
   src/models/range_presets.hpp
@@ -55,6 +59,7 @@ qt_add_qml_module(solver_studio
     qml/views/GameLauncherView.qml
     qml/views/TreeSetupView.qml
     qml/views/BrowserView.qml
+    qml/views/HandsView.qml
 )
 
 target_include_directories(solver_studio PRIVATE src src/scenegraph)
@@ -67,3 +72,29 @@ target_link_libraries(solver_studio PRIVATE
 )
 
 target_compile_options(solver_studio PRIVATE -O3 -march=native -Wall -Wextra -Wpedantic)
+
+enable_testing()
+find_package(Qt6 6.4 REQUIRED COMPONENTS Test)
+
+add_executable(test_studio
+  tests/test_studio.cpp
+  src/core/solve_snapshot.hpp
+  src/core/solver_worker.hpp
+  src/core/solver_worker.cpp
+  src/analytics/hand_history.hpp
+  src/analytics/hand_history.cpp
+  src/models/combo_table_model.hpp
+  src/models/combo_table_model.cpp
+  src/models/hand_history_model.hpp
+  src/models/hand_history_model.cpp
+  src/models/range_editor.hpp
+  src/models/range_editor.cpp
+  src/models/range_presets.hpp
+  src/models/range_presets.cpp
+  src/models/studio_controller.hpp
+  src/models/studio_controller.cpp
+)
+target_include_directories(test_studio PRIVATE src)
+target_link_libraries(test_studio PRIVATE Qt6::Core Qt6::Gui Qt6::Test solver_engine_prebuilt)
+target_compile_options(test_studio PRIVATE -O3 -march=native -Wall -Wextra -Wpedantic)
+add_test(NAME test_studio COMMAND test_studio)

@@ -1,0 +1,92 @@
+PokerStars Hand #254109821: Omaha Pot Limit ($1/$2 USD) - 2026/11/24 14:12:08 ET
+Table 'Alhena II' 6-max Seat #1 is the button
+Seat 1: Hero ($204.50 in chips)
+Seat 2: Villain ($218.00 in chips)
+Villain: posts small blind $1
+Hero: posts big blind $2
+*** HOLE CARDS ***
+Dealt to Hero [As Ks Qs Jd]
+Hero: raises $4 to $6
+Villain: calls $4
+*** FLOP *** [Ks Jd 7c]
+Villain: checks
+Hero: bets $4.50
+Villain: calls $4.50
+*** TURN *** [Ks Jd 7c] [4h]
+Villain: checks
+Hero: bets $16
+Villain: raises $48 to $64
+Hero: calls $48
+*** RIVER *** [Ks Jd 7c 4h] [2s]
+Villain: checks
+Hero: bets $110
+Villain: calls $110
+*** SHOW DOWN ***
+Hero collected $369.00 from pot
+
+PokerStars Hand #254109904: Omaha Pot Limit ($1/$2 USD) - 2026/11/24 14:18:42 ET
+Table 'Alhena II' 6-max Seat #2 is the button
+Seat 1: Hero ($389.00 in chips)
+Seat 2: Villain ($200.00 in chips)
+*** HOLE CARDS ***
+Dealt to Hero [Ac Ah Tc 9c]
+Villain: raises $5 to $7
+Hero: raises $14 to $21
+Villain: calls $14
+*** FLOP *** [As Kd Th]
+Hero: checks
+Villain: bets $15
+Hero: calls $15
+*** TURN *** [As Kd Th] [7c]
+Hero: checks
+Villain: bets $54
+Hero: calls $54
+*** RIVER *** [As Kd Th 7c] [2s]
+Hero: checks
+Villain: bets $110
+Hero: folds
+Villain collected $180.00 from pot
+
+PokerStars Hand #254110018: Hold'em No Limit ($1/$2 USD) - 2026/11/24 14:26:15 ET
+Table 'Vega' 2-max Seat #1 is the button
+Seat 1: Hero ($200.00 in chips)
+Seat 2: Villain ($200.00 in chips)
+*** HOLE CARDS ***
+Dealt to Hero [Ac Jd]
+Hero: raises $2.60 to $4.60
+Villain: raises $15.40 to $20.00
+Hero: calls $15.40
+*** FLOP *** [Th 8h 4c]
+Villain: checks
+Hero: bets $13.00
+Villain: calls $13.00
+*** TURN *** [Th 8h 4c] [2s]
+Villain: checks
+Hero: checks
+*** RIVER *** [Th 8h 4c 2s] [Qd]
+Villain: bets $50.00
+Hero: folds
+Villain collected $66.00 from pot
+
+PokerStars Hand #254110144: Omaha Pot Limit ($1/$2 USD) - 2026/11/24 14:35:09 ET
+Table 'Alhena II' 6-max Seat #1 is the button
+Seat 1: Hero ($240.00 in chips)
+Seat 2: Villain ($210.00 in chips)
+*** HOLE CARDS ***
+Dealt to Hero [Qd Qc Js Jh]
+Hero: raises $5 to $7
+Villain: raises $14 to $21
+Hero: calls $14
+*** FLOP *** [Qs Js 8d]
+Villain: bets $20
+Hero: calls $20
+*** TURN *** [Qs Js 8d] [4c]
+Villain: checks
+Hero: bets $55
+Villain: calls $55
+*** RIVER *** [Qs Js 8d 4c] [2h]
+Villain: checks
+Hero: bets $114
+Villain: calls $114
+*** SHOW DOWN ***
+Hero collected $420.00 from pot
