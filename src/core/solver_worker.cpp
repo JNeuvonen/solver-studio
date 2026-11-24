@@ -542,6 +542,51 @@ void SolverWorker::runSolve(const SolveRequest& req) {
   solver::GameTree tree = solver::GameTree::build_river(cfg);
   solver::SemanticTable sem = solver::SemanticTable::build_river(board_table, active_hands);
 
+  // Optional River Node-Lock on a selected Made-Hand category or NLHE 13x13 cell.
+  bool has_lock = (req.lock_action_node_id >= 0 &&
+                   req.lock_action_node_id < static_cast<int32_t>(tree.action_nodes.size()) &&
+                   req.lock_action_index >= 0);
+  solver::NodeLock lock;
+  if (has_lock) {
+    const int32_t tnode = tree.action_nodes[static_cast<size_t>(req.lock_action_node_id)];
+    const int na = tree.nodes[static_cast<size_t>(tnode)].num_actions;
+    if (req.lock_action_index < na) {
+      lock.action_node_id = req.lock_action_node_id;
+      lock.is_locked.assign(static_cast<size_t>(active_hands.num_combos), 0);
+      lock.fixed_strat.assign(static_cast<size_t>(na) * static_cast<size_t>(active_hands.num_combos),
+                              0.0f);
+      int locked_cnt = 0;
+      for (int c = 0; c < active_hands.num_combos; ++c) {
+        bool match = false;
+        if (req.lock_made_bucket >= 0) {
+          match = (static_cast<int>(sem.made[static_cast<size_t>(c)]) == req.lock_made_bucket);
+        } else if (!req.is_plo4 && req.lock_nlhe_row >= 0 && req.lock_nlhe_col >= 0) {
+          uint32_t pk = active_cards[static_cast<size_t>(c)];
+          solver::Card c0 = static_cast<solver::Card>(pk & 0xFF);
+          solver::Card c1 = static_cast<solver::Card>((pk >> 8) & 0xFF);
+          int r0 = 12 - solver::card_rank(c0);
+          int r1 = 12 - solver::card_rank(c1);
+          bool suited = (solver::card_suit(c0) == solver::card_suit(c1));
+          int hi = std::min(r0, r1);
+          int lo = std::max(r0, r1);
+          int row = suited ? hi : lo;
+          int col = suited ? lo : hi;
+          match = (row == req.lock_nlhe_row && col == req.lock_nlhe_col);
+        }
+        if (match) {
+          lock.is_locked[static_cast<size_t>(c)] = 1;
+          lock.fixed_strat[static_cast<size_t>(req.lock_action_index) *
+                               static_cast<size_t>(active_hands.num_combos) +
+                           static_cast<size_t>(c)] = 1.0f;
+          ++locked_cnt;
+        }
+      }
+      if (locked_cnt == 0) has_lock = false;
+    } else {
+      has_lock = false;
+    }
+  }
+
   auto emit_snapshot = [&](const std::vector<float>& avg_strat, int iter, bool converged,
                            size_t vram_bytes) {
     auto snap = std::make_shared<SolveSnapshot>();
@@ -551,6 +596,7 @@ void SolverWorker::runSolve(const SolveRequest& req) {
     snap->k = k;
     snap->converged = converged;
     snap->has_exact_combo_evs = true;
+    snap->is_node_locked = has_lock;
     snap->iteration = iter;
     snap->target_iterations = req.target_iterations;
     snap->elapsed_ms = std::chrono::duration<double, std::milli>(
@@ -561,29 +607,50 @@ void SolverWorker::runSolve(const SolveRequest& req) {
     snap->total_combos = full_hands.num_combos;
     snap->board_str = req.board_str;
     snap->tree = tree;
+    snap->river_board_table = board_table;
+    snap->river_hands = active_hands;
     snap->combo_cards = active_cards;
     snap->semantic = sem;
     snap->avg_strategy = avg_strat;
 
     solver::ExploitabilityResult exp =
         solver::compute_river_exploitability(tree, active_hands, oop_active, ip_active, avg_strat);
-    snap->exploitability_pct = exp.exploitability_pct;
+    solver::RiverActionEvResult evs =
+        solver::compute_river_action_evs(tree, active_hands, oop_active, ip_active, avg_strat);
+
+    // For raked games, BR_OOP + BR_IP < pot because the house collects rake at showdown.
+    // Compute exact current OOP strategy EV from root node_ev to keep exploitability >= 0.
+    if (req.rake_rate > 1e-6f && !evs.node_ev.empty()) {
+      double oop_reach_sum = 0.0;
+      double oop_ev_sum = 0.0;
+      for (int i = 0; i < active_hands.num_combos; ++i) {
+        oop_reach_sum += oop_active[static_cast<size_t>(i)];
+        oop_ev_sum += static_cast<double>(oop_active[static_cast<size_t>(i)]) *
+                      static_cast<double>(evs.node_ev[static_cast<size_t>(i)]);
+      }
+      const double cur_oop_ev = oop_reach_sum > 1e-12 ? (oop_ev_sum / oop_reach_sum) : 0.0;
+      // Approximate symmetric Nash gap using BR_OOP - cur_oop_ev when raked.
+      const double gap = std::max(0.0, exp.oop_br_ev - cur_oop_ev);
+      snap->exploitability_pct = (req.pot > 1e-6f) ? (100.0 * gap / static_cast<double>(req.pot)) : 0.0;
+    } else {
+      snap->exploitability_pct = std::max(0.0, exp.exploitability_pct);
+    }
     snap->oop_ev = exp.oop_br_ev;
     snap->ip_ev = exp.ip_br_ev;
 
-    solver::RiverActionEvResult evs =
-        solver::compute_river_action_evs(tree, active_hands, oop_active, ip_active, avg_strat);
     snap->action_ev = std::move(evs.action_ev);
     snap->node_ev = std::move(evs.node_ev);
     snap->hero_reach = std::move(evs.hero_reach);
 
+    const double ret_exp = snap->exploitability_pct;
     emit snapshotReady(std::move(snap));
-    return exp.exploitability_pct;
+    return ret_exp;
   };
 
 #ifdef SOLVER_HAS_CUDA
   if (req.is_plo4 && active_hands.num_combos > 2000) {
     solver::CudaRiverSolver gpu_solver(tree, active_hands, oop_active, ip_active);
+    if (has_lock) gpu_solver.set_node_lock(lock);
     const int chunk = std::max(50, req.target_iterations / 4);
     int done = 0;
     while (done < req.target_iterations && !cancel_requested_.load(std::memory_order_relaxed)) {
@@ -595,7 +662,7 @@ void SolverWorker::runSolve(const SolveRequest& req) {
       auto avg = gpu_solver.get_average_strategy();
       bool is_last = (done >= req.target_iterations);
       double exp_pct = emit_snapshot(avg, done, is_last, gpu_solver.vram_bytes());
-      if (exp_pct <= req.target_exploitability_pct) {
+      if (!has_lock && exp_pct <= req.target_exploitability_pct) {
         if (!is_last) emit_snapshot(avg, done, true, gpu_solver.vram_bytes());
         break;
       }
@@ -605,6 +672,7 @@ void SolverWorker::runSolve(const SolveRequest& req) {
 #endif
 
   solver::CpuRiverSolver cpu_solver(tree, active_hands, oop_active, ip_active);
+  if (has_lock) cpu_solver.set_node_lock(lock);
   const int chunk = std::max(100, req.target_iterations / 2);
   int done = 0;
   while (done < req.target_iterations && !cancel_requested_.load(std::memory_order_relaxed)) {
@@ -615,7 +683,7 @@ void SolverWorker::runSolve(const SolveRequest& req) {
     auto avg = cpu_solver.get_average_strategy();
     bool is_last = (done >= req.target_iterations);
     double exp_pct = emit_snapshot(avg, done, is_last, 0);
-    if (exp_pct <= req.target_exploitability_pct) {
+    if (!has_lock && exp_pct <= req.target_exploitability_pct) {
       if (!is_last) emit_snapshot(avg, done, true, 0);
       break;
     }

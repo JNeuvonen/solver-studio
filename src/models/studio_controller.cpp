@@ -27,7 +27,8 @@ StudioController::StudioController(QObject* parent) : QObject(parent) {
   worker_thread_.start();
 
   appendLog("Solver Studio initialized (CUDA RTX 5070 Ti + C++23 engine ready).");
-  estimateTree();
+  // Launch directly into a ready-to-solve PLO4 BTN vs BB 100bb SRP Flop spot.
+  createNewTree(true, 0, "srp");
 }
 
 StudioController::~StudioController() {
@@ -70,7 +71,7 @@ void StudioController::createNewTree(bool isPlo4, int street, const QString& tem
       pot_ = 100.0;
       stack_ = 100.0;
     } else {
-      const QString pid = (templateName == "srp") ? "plo4_srp_co_bb" : "plo4_3bp_btn_bb";
+      const QString pid = (templateName == "srp") ? "plo4_srp_btn_bb" : "plo4_3bp_btn_bb";
       if (const auto* sp = preset_library_.findSpotPreset(pid)) {
         oop_range_str_ = sp->oop_range;
         ip_range_str_ = sp->ip_range;
@@ -78,8 +79,10 @@ void StudioController::createNewTree(bool isPlo4, int street, const QString& tem
         stack_ = sp->stack;
         board_str_ = sp->board_river.left((start_street_ == 0) ? 6 : (start_street_ == 1 ? 8 : 10));
       }
+      rake_pct_ = 5.0;
+      rake_cap_ = 3.0;
     }
-    max_iterations_ = 250;
+    max_iterations_ = (start_street_ == 2) ? 250 : 120;
   } else {
     if (templateName == "empty") {
       board_str_ = "";
@@ -127,6 +130,60 @@ void StudioController::applySpotPreset(const QString& presetId) {
                 .arg(sp->name)
                 .arg(pot_, 0, 'f', 1)
                 .arg(stack_, 0, 'f', 1));
+}
+
+void StudioController::applyIndividualRange(bool isIp, const QString& rangeStr) {
+  if (isIp) ip_range_str_ = rangeStr;
+  else oop_range_str_ = rangeStr;
+  emit configChanged();
+  estimateTree();
+}
+
+void StudioController::applyNodeLock(int actionIndex) {
+  if (!snapshot_ || !node_view_ || snapshot_->start_street != 2) return;
+  if (actionIndex < 0 || actionIndex >= node_view_->num_actions) return;
+  if (selected_made_ < 0 && (selected_nlhe_row_ < 0 || selected_nlhe_col_ < 0)) return;
+
+  if (worker_) worker_->requestCancel();
+  error_text_.clear();
+  convergence_points_.clear();
+  solving_ = true;
+  emit solveStateChanged();
+
+  appendLog(QString("Applying River Node-Lock on %1 -> %2 (100%)...")
+                .arg(activeFilterSummary(),
+                     QString::fromStdString(node_view_->actions[static_cast<size_t>(actionIndex)].label)));
+
+  SolveRequest req;
+  req.is_plo4 = is_plo4_;
+  req.start_street = 2;
+  req.board_str = board_str_.toStdString();
+  req.oop_range_str = oop_range_str_.toStdString();
+  req.ip_range_str = ip_range_str_.toStdString();
+  req.pot = static_cast<float>(pot_);
+  req.stack = static_cast<float>(stack_);
+  req.oop_bet_sizes = parseSizingList(oop_river_bets_);
+  req.ip_bet_sizes = parseSizingList(ip_river_bets_);
+  req.raise_sizes = parseSizingList(oop_raises_);
+  req.allin_threshold = static_cast<float>(allin_threshold_pct_ / 100.0);
+  req.add_allin = add_allin_;
+  req.max_raises = max_raises_;
+  req.rake_rate = static_cast<float>(rake_pct_ / 100.0);
+  req.rake_cap = static_cast<float>(rake_cap_);
+  req.target_iterations = max_iterations_;
+  req.target_exploitability_pct = static_cast<float>(target_accuracy_pct_);
+  req.lock_action_node_id = node_view_->action_node_id;
+  req.lock_made_bucket = selected_made_;
+  req.lock_nlhe_row = selected_nlhe_row_;
+  req.lock_nlhe_col = selected_nlhe_col_;
+  req.lock_action_index = actionIndex;
+  emit dispatchSolve(req);
+}
+
+void StudioController::clearNodeLock() {
+  if (!snapshot_ || !snapshot_->is_node_locked) return;
+  appendLog("Cleared Node-Lock; re-solving equilibrium...");
+  startSolve();
 }
 
 void StudioController::saveCustomRangePreset(const QString& name) {
@@ -564,65 +621,78 @@ void StudioController::estimateTree() {
   if (!is_plo4_) {
     oop_preview_editor_.applyFromText(oop_range_str_);
     ip_preview_editor_.applyFromText(ip_range_str_);
+    oop_plo_stats_.clear();
+    ip_plo_stats_.clear();
+  } else {
+    auto compute_plo_stats = [](const std::vector<float>& r52) -> QVariantList {
+      double tot = 0, aa = 0, pairs = 0, ds = 0, broadway = 0, rundowns = 0;
+      for (int c3 = 3; c3 < 52; ++c3) {
+        int r3 = c3 >> 2, s3 = c3 & 3;
+        for (int c2 = 2; c2 < c3; ++c2) {
+          int r2 = c2 >> 2, s2 = c2 & 3;
+          for (int c1 = 1; c1 < c2; ++c1) {
+            int r1 = c1 >> 2, s1 = c1 & 3;
+            for (int c0 = 0; c0 < c1; ++c0) {
+              float w = r52[static_cast<size_t>(solver::colex4(c0, c1, c2, c3))];
+              if (w <= 1e-6f) continue;
+              int r0 = c0 >> 2, s0 = c0 & 3;
+              tot += w;
+              if (r3 == 12 && r2 == 12) aa += w;
+              if (r0 == r1 || r1 == r2 || r2 == r3) pairs += w;
+              int sc[4] = {0, 0, 0, 0};
+              sc[s0]++; sc[s1]++; sc[s2]++; sc[s3]++;
+              int p2 = 0;
+              for (int s = 0; s < 4; ++s) if (sc[s] == 2) ++p2;
+              if (p2 == 2) ds += w;
+              if (r0 >= 8) broadway += w;
+              if (r3 - r0 <= 4 && r0 != r1 && r1 != r2 && r2 != r3) rundowns += w;
+            }
+          }
+        }
+      }
+      auto mk = [&](const QString& lbl, double v, const QString& col) {
+        QVariantMap m;
+        m["label"] = lbl;
+        m["pct"] = tot > 1e-6 ? (v / tot) * 100.0 : 0.0;
+        m["color"] = col;
+        return m;
+      };
+      QVariantList out;
+      out.push_back(mk("Double-Suited", ds, "#4DA6E8"));
+      out.push_back(mk("Paired Hands", pairs, "#5B6EF5"));
+      out.push_back(mk("Aces (AAxx)", aa, "#E55365"));
+      out.push_back(mk("Connected Rundowns", rundowns, "#34C78A"));
+      out.push_back(mk("All-Broadway", broadway, "#E5A93B"));
+      return out;
+    };
+    oop_plo_stats_ = compute_plo_stats(oop_52);
+    ip_plo_stats_ = compute_plo_stats(ip_52);
   }
   emit estimateChanged();
 }
 
 void StudioController::loadPreset(const QString& presetName, bool autoSolve) {
-  if (presetName == "plo4_3bp") {
-    is_plo4_ = true;
-    start_street_ = 2;
-    board_str_ = "AsKdTh7c2s";
-    oop_range_str_ = "AA, KK, QQ, KQJT$ds, A**$ds";
-    ip_range_str_ = "AA, KK, JJ, QJT9, AK**, A**$ds";
-    pot_ = 100.0;
-    stack_ = 150.0;
-    oop_river_bets_ = "33, 75, 100";
-    ip_river_bets_ = "33, 75, 100";
-    oop_raises_ = "75";
-    ip_raises_ = "75";
-    max_iterations_ = 250;
+  if (presetName == "plo4_srp_btn_bb") {
+    createNewTree(true, 0, "srp");
+    if (autoSolve) startSolve();
+    return;
+  } else if (presetName == "plo4_3bp_river" || presetName == "plo4_3bp") {
+    createNewTree(true, 2, "3bp");
+    if (autoSolve) startSolve();
+    return;
   } else if (presetName == "nlhe_srp") {
-    is_plo4_ = false;
-    start_street_ = 2;
-    board_str_ = "Jh8s4d2c9h";
-    oop_range_str_ = "JJ-22, AJs-A2s, KQs-K9s, QJs-Q9s, JTs-J9s, T9s, 98s, 87s, 76s, AJo-ATo, KQo-KJo, QJo";
-    ip_range_str_ = "AA-22, AKs-A2s, KQs-K7s, QJs-Q8s, JTs-J8s, T9s-T8s, 98s, 87s, 76s, AKo-ATo, KQo-KTo, QJo";
-    pot_ = 55.0;
-    stack_ = 175.0;
-    oop_river_bets_ = "33, 75, 125";
-    ip_river_bets_ = "33, 75, 125";
-    oop_raises_ = "75";
-    ip_raises_ = "75";
-    max_iterations_ = 400;
+    createNewTree(false, 2, "srp");
+    if (autoSolve) startSolve();
+    return;
+  } else if (presetName == "nlhe_3bp_flop") {
+    createNewTree(false, 0, "3bp");
+    if (autoSolve) startSolve();
+    return;
   } else {
-    is_plo4_ = false;
-    start_street_ = 2;
-    board_str_ = "KsQd7s4c2d";
-    oop_range_str_ = "AA-77, AKs-ATs, KQs-KTs, QJs-QTs, JTs, T9s, AKo-AJo, KQo";
-    ip_range_str_ = "QQ-66, AQs-A9s, KQs-KTs, QJs-QTs, JTs, T9s, 98s, 87s, AQo-AJo, KQo";
-    pot_ = 80.0;
-    stack_ = 140.0;
-    oop_river_bets_ = "33, 75, 100";
-    ip_river_bets_ = "33, 75, 100";
-    oop_raises_ = "75";
-    ip_raises_ = "75";
-    max_iterations_ = 400;
+    createNewTree(false, 2, "3bp");
+    if (autoSolve) startSolve();
+    return;
   }
-  tree_path_.assign(1, 0);
-  selected_made_ = -1;
-  selected_nlhe_row_ = -1;
-  selected_nlhe_col_ = -1;
-  blocker_mask_ = 0;
-  search_query_.clear();
-  tree_created_ = true;
-  emit treeCreatedChanged();
-  emit configChanged();
-  emit filterStateChanged();
-  estimateTree();
-  appendLog(QString("Loaded preset: %1 (%2, board %3)")
-                .arg(presetName, is_plo4_ ? "PLO4" : "NLHE", board_str_));
-  if (autoSolve) startSolve();
 }
 
 void StudioController::startSolve() {
@@ -853,6 +923,31 @@ void StudioController::selectCombo(int sortedIdx) {
   }
   out["actions"] = acts;
   selected_combo_detail_ = out;
+
+  // Populate "Why?" 1-card neighbor diff on River solves.
+  why_neighbors_.clear();
+  if (snap.start_street == 2 && snap.river_hands.num_combos == n) {
+    const float* strat_ptr =
+        snap.avg_strategy.data() + static_cast<size_t>(edge_off) * static_cast<size_t>(n);
+    const float* ev_ptr = snap.node_ev.data() + static_cast<size_t>(anode) * static_cast<size_t>(n);
+    const float* reach_ptr =
+        snap.hero_reach.data() + static_cast<size_t>(anode) * static_cast<size_t>(n);
+    auto nbs = solver::find_why_neighbors(
+        snap.river_board_table, snap.river_hands, snap.semantic,
+        std::span<const float>(reach_ptr, static_cast<size_t>(n)),
+        std::span<const float>(strat_ptr, static_cast<size_t>(na) * static_cast<size_t>(n)),
+        std::span<const float>(ev_ptr, static_cast<size_t>(n)), na, sortedIdx, 5);
+    for (const auto& nb : nbs) {
+      QVariantMap nm;
+      nm["hand"] = QString::fromStdString(nb.hand_str);
+      nm["swap"] = QString::fromStdString(nb.swap_desc);
+      nm["evDelta"] = static_cast<double>(nb.ev_delta);
+      QStringList rs;
+      for (const auto& r : nb.reasons) rs.push_back(QString::fromStdString(r));
+      nm["reasons"] = rs.isEmpty() ? QString("Card removal / equity shift") : rs.join(" · ");
+      why_neighbors_.push_back(nm);
+    }
+  }
   emit selectedComboChanged();
 }
 

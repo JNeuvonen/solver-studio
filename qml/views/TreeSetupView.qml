@@ -105,7 +105,7 @@ ColumnLayout {
                     spacing: 4
                     Text { text: "POT"; color: Theme.textMuted; font.pixelSize: 10; font.weight: Font.Bold; font.letterSpacing: 0.8 }
                     MetricInput {
-                        text: studio.pot.toFixed(0)
+                        text: Number(studio.pot.toFixed(1)).toString()
                         onEditingFinished: { var v = parseFloat(text); if (!isNaN(v) && v > 0) studio.pot = v }
                     }
                 }
@@ -114,7 +114,7 @@ ColumnLayout {
                     spacing: 4
                     Text { text: "EFF. STACK"; color: Theme.textMuted; font.pixelSize: 10; font.weight: Font.Bold; font.letterSpacing: 0.8 }
                     MetricInput {
-                        text: studio.stack.toFixed(0)
+                        text: Number(studio.stack.toFixed(1)).toString()
                         onEditingFinished: { var v = parseFloat(text); if (!isNaN(v) && v > 0) studio.stack = v }
                     }
                 }
@@ -124,7 +124,7 @@ ColumnLayout {
                     Text { text: "SPR"; color: Theme.textMuted; font.pixelSize: 10; font.weight: Font.Bold; font.letterSpacing: 0.8 }
                     Rectangle {
                         implicitWidth: 62; implicitHeight: 30; radius: 6
-                        color: Qt.rgba(99/255, 102/255, 241/255, 0.14)
+                        color: Qt.rgba(91/255, 110/255, 245/255, 0.14)
                         Text {
                             anchors.centerIn: parent
                             text: (studio.pot > 0 ? (studio.stack / studio.pot).toFixed(2) : "0.0")
@@ -132,6 +132,26 @@ ColumnLayout {
                             font.family: Theme.fontMono
                             font.pixelSize: 13
                             font.weight: Font.Bold
+                        }
+                    }
+                }
+
+                ColumnLayout {
+                    spacing: 4
+                    Text { text: "RAKE"; color: Theme.textMuted; font.pixelSize: 10; font.weight: Font.Bold; font.letterSpacing: 0.8 }
+                    Rectangle {
+                        implicitWidth: rakeTxt.implicitWidth + 16; implicitHeight: 30; radius: 6
+                        color: Theme.bgElevated
+                        Text {
+                            id: rakeTxt
+                            anchors.centerIn: parent
+                            text: studio.rakePct > 0.01
+                                  ? (studio.rakePct.toFixed(0) + "% / " + studio.rakeCap.toFixed(0) + "bb")
+                                  : "No Rake"
+                            color: Theme.textSecondary
+                            font.family: Theme.fontMono
+                            font.pixelSize: 11
+                            font.weight: Font.Medium
                         }
                     }
                 }
@@ -298,6 +318,25 @@ ColumnLayout {
                                 }
                             }
                             Item { Layout.fillWidth: true }
+                            ComboBox {
+                                id: oopPloPreset
+                                visible: studio.isPlo4
+                                implicitWidth: 148; implicitHeight: 28
+                                model: studio.individualPresets
+                                textRole: "name"
+                                displayText: "Load Preset..."
+                                onActivated: function(idx) {
+                                    if (idx >= 0 && idx < studio.individualPresets.length) {
+                                        studio.applyIndividualRange(false, studio.individualPresets[idx].range)
+                                    }
+                                }
+                                contentItem: Text {
+                                    leftPadding: 8; rightPadding: 18
+                                    text: oopPloPreset.displayText
+                                    color: Theme.textSecondary; font.pixelSize: 11; verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight
+                                }
+                                background: Rectangle { radius: 5; color: Theme.bgElevated }
+                            }
                             StyledButton {
                                 visible: !studio.isPlo4
                                 text: "Edit Range"
@@ -362,12 +401,41 @@ ColumnLayout {
                             }
                         }
 
+                        // PLO4 Composition Bars (poker-native visual breakdown!)
+                        ColumnLayout {
+                            visible: studio.isPlo4
+                            Layout.fillWidth: true
+                            spacing: 7
+
+                            Repeater {
+                                model: studio.oopPloStats
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 10
+                                    Text { text: modelData.label; color: Theme.textSecondary; font.pixelSize: 11; Layout.preferredWidth: 126 }
+                                    Rectangle {
+                                        Layout.fillWidth: true; Layout.preferredHeight: 8; radius: 4; color: Theme.bgCanvas
+                                        Rectangle {
+                                            width: parent.width * Math.min(1.0, modelData.pct / 100.0)
+                                            height: parent.height; radius: 4; color: modelData.color
+                                        }
+                                    }
+                                    Text {
+                                        text: modelData.pct.toFixed(1) + "%"
+                                        color: Theme.textPrimary; font.family: Theme.fontMono; font.pixelSize: 11
+                                        Layout.preferredWidth: 44; horizontalAlignment: Text.AlignRight
+                                    }
+                                }
+                            }
+                        }
+
                         // PLO4 or Advanced Raw Syntax Mode
                         Rectangle {
                             visible: studio.isPlo4 || root.showRawRanges
                             Layout.fillWidth: true
                             Layout.fillHeight: true
-                            radius: 8
+                            Layout.minimumHeight: 54
+                            radius: Theme.radiusMd
                             color: Theme.bgElevated
 
                             Flickable {
@@ -432,6 +500,25 @@ ColumnLayout {
                                 }
                             }
                             Item { Layout.fillWidth: true }
+                            ComboBox {
+                                id: ipPloPreset
+                                visible: studio.isPlo4
+                                implicitWidth: 148; implicitHeight: 28
+                                model: studio.individualPresets
+                                textRole: "name"
+                                displayText: "Load Preset..."
+                                onActivated: function(idx) {
+                                    if (idx >= 0 && idx < studio.individualPresets.length) {
+                                        studio.applyIndividualRange(true, studio.individualPresets[idx].range)
+                                    }
+                                }
+                                contentItem: Text {
+                                    leftPadding: 8; rightPadding: 18
+                                    text: ipPloPreset.displayText
+                                    color: Theme.textSecondary; font.pixelSize: 11; verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight
+                                }
+                                background: Rectangle { radius: 5; color: Theme.bgElevated }
+                            }
                             StyledButton {
                                 visible: !studio.isPlo4
                                 text: "Edit Range"
@@ -496,12 +583,41 @@ ColumnLayout {
                             }
                         }
 
+                        // PLO4 Composition Bars (poker-native visual breakdown!)
+                        ColumnLayout {
+                            visible: studio.isPlo4
+                            Layout.fillWidth: true
+                            spacing: 7
+
+                            Repeater {
+                                model: studio.ipPloStats
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 10
+                                    Text { text: modelData.label; color: Theme.textSecondary; font.pixelSize: 11; Layout.preferredWidth: 126 }
+                                    Rectangle {
+                                        Layout.fillWidth: true; Layout.preferredHeight: 8; radius: 4; color: Theme.bgCanvas
+                                        Rectangle {
+                                            width: parent.width * Math.min(1.0, modelData.pct / 100.0)
+                                            height: parent.height; radius: 4; color: modelData.color
+                                        }
+                                    }
+                                    Text {
+                                        text: modelData.pct.toFixed(1) + "%"
+                                        color: Theme.textPrimary; font.family: Theme.fontMono; font.pixelSize: 11
+                                        Layout.preferredWidth: 44; horizontalAlignment: Text.AlignRight
+                                    }
+                                }
+                            }
+                        }
+
                         // PLO4 or Advanced Raw Syntax Mode
                         Rectangle {
                             visible: studio.isPlo4 || root.showRawRanges
                             Layout.fillWidth: true
                             Layout.fillHeight: true
-                            radius: 8
+                            Layout.minimumHeight: 54
+                            radius: Theme.radiusMd
                             color: Theme.bgElevated
 
                             Flickable {

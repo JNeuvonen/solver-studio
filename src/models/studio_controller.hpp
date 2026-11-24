@@ -76,6 +76,8 @@ class StudioController : public QObject {
   Q_PROPERTY(double oopEv READ oopEv NOTIFY solveStateChanged)
   Q_PROPERTY(double ipEv READ ipEv NOTIFY solveStateChanged)
   Q_PROPERTY(bool hasSolution READ hasSolution NOTIFY solveStateChanged)
+  Q_PROPERTY(bool isNodeLocked READ isNodeLocked NOTIFY solveStateChanged)
+  Q_PROPERTY(bool canNodeLock READ canNodeLock NOTIFY solveStateChanged)
   Q_PROPERTY(QString solverLogText READ solverLogText NOTIFY logChanged)
 
   // Browser state
@@ -98,12 +100,15 @@ class StudioController : public QObject {
   Q_PROPERTY(QString activeFilterSummary READ activeFilterSummary NOTIFY filterStateChanged)
   Q_PROPERTY(QVariantMap hoveredCellInfo READ hoveredCellInfo NOTIFY hoverInfoChanged)
   Q_PROPERTY(QVariantMap selectedComboDetail READ selectedComboDetail NOTIFY selectedComboChanged)
+  Q_PROPERTY(QVariantList whyNeighbors READ whyNeighbors NOTIFY selectedComboChanged)
   Q_PROPERTY(QObject* comboTableModel READ comboTableModel CONSTANT)
   Q_PROPERTY(QObject* rangeEditor READ rangeEditor CONSTANT)
   Q_PROPERTY(QObject* oopPreviewEditor READ oopPreviewEditor CONSTANT)
   Q_PROPERTY(QObject* ipPreviewEditor READ ipPreviewEditor CONSTANT)
   Q_PROPERTY(QVariantList spotPresets READ spotPresets NOTIFY presetsChanged)
   Q_PROPERTY(QVariantList individualPresets READ individualPresets NOTIFY presetsChanged)
+  Q_PROPERTY(QVariantList oopPloStats READ oopPloStats NOTIFY estimateChanged)
+  Q_PROPERTY(QVariantList ipPloStats READ ipPloStats NOTIFY estimateChanged)
   Q_PROPERTY(int navSection READ navSection WRITE setNavSection NOTIFY navSectionChanged)
 
  public:
@@ -115,6 +120,8 @@ class StudioController : public QObject {
   void setActiveMode(int mode);
   bool solving() const noexcept { return solving_; }
   bool hasSolution() const noexcept { return snapshot_ != nullptr; }
+  bool isNodeLocked() const noexcept { return snapshot_ && snapshot_->is_node_locked; }
+  bool canNodeLock() const noexcept { return snapshot_ && snapshot_->start_street == 2; }
 
   bool isPlo4() const noexcept { return is_plo4_; }
   int startStreet() const noexcept { return start_street_; }
@@ -210,12 +217,15 @@ class StudioController : public QObject {
   QString activeFilterSummary() const;
   QVariantMap hoveredCellInfo() const { return hovered_cell_info_; }
   QVariantMap selectedComboDetail() const { return selected_combo_detail_; }
+  QVariantList whyNeighbors() const { return why_neighbors_; }
   QObject* comboTableModel() { return &combo_table_model_; }
   QObject* rangeEditor() { return &range_editor_; }
   QObject* oopPreviewEditor() { return &oop_preview_editor_; }
   QObject* ipPreviewEditor() { return &ip_preview_editor_; }
   QVariantList spotPresets() const { return preset_library_.spotPresetsForGame(is_plo4_); }
   QVariantList individualPresets() const { return preset_library_.individualPresetsForGame(is_plo4_); }
+  QVariantList oopPloStats() const { return oop_plo_stats_; }
+  QVariantList ipPloStats() const { return ip_plo_stats_; }
   int navSection() const noexcept { return nav_section_; }
   void setNavSection(int s);
 
@@ -227,6 +237,9 @@ class StudioController : public QObject {
   Q_INVOKABLE void createNewTree(bool isPlo4, int street, const QString& templateName);
   Q_INVOKABLE void returnToLauncher();
   Q_INVOKABLE void applySpotPreset(const QString& presetId);
+  Q_INVOKABLE void applyIndividualRange(bool isIp, const QString& rangeStr);
+  Q_INVOKABLE void applyNodeLock(int actionIndex);
+  Q_INVOKABLE void clearNodeLock();
   Q_INVOKABLE void saveCustomRangePreset(const QString& name);
   Q_INVOKABLE void openRangeEditor(const QString& role);
   Q_INVOKABLE void toggleBetChip(int street, bool isIp, int pct);
@@ -346,8 +359,11 @@ class StudioController : public QObject {
   QVariantList current_actions_;
   QVariantList breadcrumbs_;
   QVariantList category_rows_;
+  QVariantList oop_plo_stats_;
+  QVariantList ip_plo_stats_;
   QVariantMap hovered_cell_info_;
   QVariantMap selected_combo_detail_;
+  QVariantList why_neighbors_;
 };
 
 }  // namespace studio

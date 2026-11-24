@@ -37,6 +37,13 @@ struct SolveRequest {
   int max_raises = 3;
   int target_iterations = 400;
   float target_exploitability_pct = 0.04f;
+
+  // Optional River Node-Lock specification (semantic made-hand bucket or NLHE 13x13 cell).
+  int32_t lock_action_node_id = -1;
+  int lock_made_bucket = -1;
+  int lock_nlhe_row = -1;
+  int lock_nlhe_col = -1;
+  int lock_action_index = -1;
 };
 
 struct ActionSummary {
@@ -79,6 +86,7 @@ struct SolveSnapshot {
   int k = 2;             // 2 for NLHE, 4 for PLO4
   bool converged = false;
   bool has_exact_combo_evs = false;
+  bool is_node_locked = false;
   int iteration = 0;
   int target_iterations = 0;
   double elapsed_ms = 0.0;
@@ -92,6 +100,8 @@ struct SolveSnapshot {
 
   std::string board_str;
   solver::GameTree tree;
+  solver::RiverBoardTable river_board_table;
+  solver::SortedRiverHands river_hands;
   // Packed actual 52-card IDs: c0 | (c1 << 8) | (c2 << 16) | (c3 << 24) for each active combo.
   std::vector<uint32_t> combo_cards;
   solver::SemanticTable semantic;

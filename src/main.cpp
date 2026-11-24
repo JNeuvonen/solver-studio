@@ -45,17 +45,48 @@ int main(int argc, char* argv[]) {
       Qt::QueuedConnection);
   engine.load(url);
 
+  // Apply explicit QA window resolution if requested (e.g. 1920x1080 or 2560x1440).
+  const int req_w = qgetenv("SOLVER_STUDIO_WIDTH").toInt();
+  const int req_h = qgetenv("SOLVER_STUDIO_HEIGHT").toInt();
+  if (req_w > 0 && req_h > 0 && !engine.rootObjects().isEmpty()) {
+    if (auto* win = qobject_cast<QQuickWindow*>(engine.rootObjects().first())) {
+      win->resize(req_w, req_h);
+    }
+  }
+
   if (!qgetenv("SOLVER_STUDIO_OPEN_RANGE_DLG").isEmpty()) {
     QTimer::singleShot(150, &app, [&]() { controller.openRangeEditor("OOP"); });
   }
 
   const QByteArray shot_path = qgetenv("SOLVER_STUDIO_SCREENSHOT");
-  if (!shot_path.isEmpty()) {
+  const bool auto_solve = !qgetenv("SOLVER_STUDIO_AUTOSOLVE").isEmpty();
+
+  if (!shot_path.isEmpty() && auto_solve) {
+    QObject::connect(&controller, &studio::StudioController::solveStateChanged, &app, [&]() {
+      if (!controller.solving() && controller.hasSolution()) {
+        controller.setActiveMode(1);  // Switch to Solution Explorer
+        QTimer::singleShot(450, &app, [&]() {
+          if (!engine.rootObjects().isEmpty()) {
+            if (auto* win = qobject_cast<QQuickWindow*>(engine.rootObjects().first())) {
+              win->grabWindow().save(QString::fromUtf8(shot_path));
+              std::cout << "QA_SOLVED: game=" << (controller.isPlo4() ? "PLO4" : "NLHE")
+                        << " dEV=" << controller.exploitabilityPct()
+                        << "% ms=" << controller.elapsedMs()
+                        << " combos=" << controller.activeCombos()
+                        << " out=" << shot_path.constData() << "\n";
+            }
+          }
+          app.quit();
+        });
+      }
+    });
+    QMetaObject::invokeMethod(&controller, "startSolve", Qt::QueuedConnection);
+  } else if (!shot_path.isEmpty()) {
     QTimer::singleShot(450, &app, [&]() {
       if (!engine.rootObjects().isEmpty()) {
         if (auto* win = qobject_cast<QQuickWindow*>(engine.rootObjects().first())) {
           win->grabWindow().save(QString::fromUtf8(shot_path));
-          std::cout << "CAPTURED: " << shot_path.constData() << "\n";
+          std::cout << "QA_CAPTURED: " << shot_path.constData() << "\n";
         }
       }
       app.quit();

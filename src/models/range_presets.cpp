@@ -80,6 +80,18 @@ RangePresetLibrary::RangePresetLibrary() {
 
 void RangePresetLibrary::loadBuiltins() {
   spots_ = {
+      // PLO4-First Default Example Spot: BTN vs BB, 100bb SRP, 5% rake / 3bb cap
+      {"plo4_srp_btn_bb", "PLO4 100bb", "PLO4 100bb · SRP (BTN vs BB)", true,
+       "BB Defend", "BTN Open",
+       "AA, KK, QQ, JJ, TT, KQJT$ds, QJT9$ds, JT98$ds, A**$ds",
+       "AA, KK, QQ, JJ, KQJT, QJT9, AK**$ds, A**$ds",
+       6.5, 96.5, "KsJd7c4h2s"},
+      {"plo4_3bp_btn_bb", "PLO4 100bb", "PLO4 100bb · 3BP (BB vs BTN)", true,
+       "BB 3-Bet", "BTN Call", "AA, KK, QQ, KQJT$ds, A**$ds",
+       "AA, KK, JJ, QJT9, AK**, A**$ds", 20.0, 90.0, "AsKdTh7c2s"},
+      {"plo4_4bp", "PLO4 100bb", "PLO4 100bb · 4BP (Low SPR)", true,
+       "OOP 4-Bet", "IP Call", "AA, KK$ds, KQJT$ds",
+       "AA, KK, QQ$ds, KQJT$ds, QJT9$ds", 48.0, 76.0, "AhKh9h5c3d"},
       {"hunl_3bp_pio", "HUNL 100bb", "HUNL 100bb · 3BP (BB vs BTN, Pio v1)", false,
        "BB 3-Bet (280c)", "BTN Call (380c)", kHunl3bpOopPio, kHunl3bpIpPio, 20.0, 90.0, "Th8h4c2sQd"},
       {"hunl_srp", "HUNL 100bb", "HUNL 100bb · SRP (BB vs BTN)", false,
@@ -90,15 +102,6 @@ void RangePresetLibrary::loadBuiltins() {
        "BB Call", "CO Open", k6MaxSrpOopBb, k6MaxSrpIpCo, 5.5, 97.5, "Jh8s4d2c9h"},
       {"6max_4bp_btn_bb", "6-Max 100bb", "6-Max 100bb · 4BP (BTN vs BB)", false,
        "BB 4-Bet", "BTN Call", k6Max4bpOop, k6Max4bpIp, 48.0, 76.0, "AsKd9s6s2h"},
-      {"plo4_3bp_btn_bb", "PLO4 100bb", "PLO4 100bb · 3BP (BB vs BTN)", true,
-       "BB 3-Bet", "BTN Call", "AA, KK, QQ, KQJT$ds, A**$ds",
-       "AA, KK, JJ, QJT9, AK**, A**$ds", 100.0, 150.0, "AsKdTh7c2s"},
-      {"plo4_srp_co_bb", "PLO4 100bb", "PLO4 100bb · SRP (BB vs CO)", true,
-       "BB Call", "CO Open", "QQ, JJ, TT, KQJT, QJT9, JT98, A**$ds, K**$ds",
-       "AA, KK, QQ, JJ, KQJT, QJT9, AK**, A**$ds", 65.0, 180.0, "QsJs8d4c2h"},
-      {"plo4_4bp", "PLO4 100bb", "PLO4 100bb · 4BP (Low SPR)", true,
-       "OOP 4-Bet", "IP Call", "AA, KK$ds, KQJT$ds",
-       "AA, KK, QQ$ds, KQJT$ds, QJT9$ds", 120.0, 80.0, "AhKh9h5c3d"},
   };
 
   individuals_ = {
@@ -112,6 +115,12 @@ void RangePresetLibrary::loadBuiltins() {
       {"6-Max 100bb", "BB Call vs CO Open", k6MaxSrpOopBb, false},
       {"6-Max 100bb", "BB 4-Bet Range", k6Max4bpOop, false},
       {"6-Max 100bb", "BTN Call 4-Bet", k6Max4bpIp, false},
+      // PLO4 individual presets
+      {"PLO4 100bb", "BTN Open (Tight-Balanced)", "AA, KK, QQ, JJ, KQJT, QJT9, AK**$ds, A**$ds", true},
+      {"PLO4 100bb", "BB Defend vs BTN", "AA, KK, QQ, JJ, TT, KQJT$ds, QJT9$ds, JT98$ds, A**$ds", true},
+      {"PLO4 100bb", "BB 3-Bet vs BTN", "AA, KK, QQ, KQJT$ds, A**$ds", true},
+      {"PLO4 100bb", "BTN Call vs 3-Bet", "AA, KK, JJ, QJT9, AK**, A**$ds", true},
+      {"PLO4 100bb", "4-Bet Polarized", "AA, KK$ds, KQJT$ds", true},
   };
 }
 

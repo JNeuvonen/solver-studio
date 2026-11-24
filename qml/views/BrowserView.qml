@@ -8,6 +8,7 @@ ColumnLayout {
     spacing: 16
 
     property int nlheDisplayMode: 0  // 0 = Strategy, 1 = Weight-Scaled, 2 = EV
+    property bool showWhyDiff: false
     readonly property var rankChars: ["A", "K", "Q", "J", "T", "9", "8", "7", "6", "5", "4", "3", "2"]
 
     // 1. TOP ACTION TREE STRIP
@@ -522,11 +523,11 @@ ColumnLayout {
                 }
             }
 
-            // B. Selected Hand Per-Action EV Inspector
+            // B. Selected Hand Per-Action EV & "Why?" 1-Card Neighbor Diff Inspector
             Rectangle {
                 Layout.fillWidth: true
                 visible: !!studio.selectedComboDetail.valid
-                Layout.preferredHeight: detailCol.implicitHeight + 26
+                Layout.preferredHeight: detailCol.implicitHeight + 24
                 color: Theme.bgSurface
                 radius: Theme.radiusLg
 
@@ -553,6 +554,13 @@ ColumnLayout {
                             font.weight: Font.Medium
                         }
                         Item { Layout.fillWidth: true }
+                        StyledButton {
+                            visible: studio.whyNeighbors.length > 0
+                            text: root.showWhyDiff ? "Action EVs" : "Why?"
+                            implicitHeight: 22; implicitWidth: 74
+                            active: root.showWhyDiff
+                            onClicked: root.showWhyDiff = !root.showWhyDiff
+                        }
                         Text {
                             text: "EV " + (studio.selectedComboDetail.ev || 0).toFixed(2)
                             color: Theme.positive
@@ -563,6 +571,7 @@ ColumnLayout {
                     }
 
                     RowLayout {
+                        visible: !root.showWhyDiff
                         Layout.fillWidth: true
                         spacing: 6
                         Repeater {
@@ -597,6 +606,61 @@ ColumnLayout {
                                     }
                                 }
                             }
+                        }
+                    }
+
+                    // "Why?" 1-Card Neighbor Strategic Drivers (River)
+                    ColumnLayout {
+                        visible: root.showWhyDiff && studio.whyNeighbors.length > 0
+                        Layout.fillWidth: true
+                        spacing: 4
+                        Repeater {
+                            model: studio.whyNeighbors
+                            Rectangle {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 26
+                                radius: 4
+                                color: Theme.bgElevated
+                                RowLayout {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 8; anchors.rightMargin: 8
+                                    spacing: 8
+                                    Text { text: modelData.swap; color: Theme.info; font.family: Theme.fontMono; font.pixelSize: 10; Layout.preferredWidth: 56 }
+                                    Text { Layout.fillWidth: true; text: modelData.reasons; color: Theme.textSecondary; font.pixelSize: 10; elide: Text.ElideRight }
+                                    Text {
+                                        text: (modelData.evDelta >= 0 ? "+" : "") + modelData.evDelta.toFixed(1)
+                                        color: modelData.evDelta >= 0 ? Theme.positive : Theme.danger
+                                        font.family: Theme.fontMono; font.pixelSize: 10; font.weight: Font.DemiBold
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // 1-Click River Node-Locking Bar (when a category or NLHE cell is selected)
+                    RowLayout {
+                        visible: studio.canNodeLock && (studio.selectedMadeBucket >= 0 || (studio.selectedNlheRow >= 0 && studio.selectedNlheCol >= 0) || studio.isNodeLocked)
+                        Layout.fillWidth: true
+                        spacing: 4
+                        Text {
+                            text: studio.isNodeLocked ? "NODE-LOCKED" : "Lock:"
+                            color: studio.isNodeLocked ? Theme.warning : Theme.textMuted
+                            font.pixelSize: 10; font.weight: Font.Bold
+                        }
+                        Repeater {
+                            model: (studio.selectedMadeBucket >= 0 || (studio.selectedNlheRow >= 0 && studio.selectedNlheCol >= 0)) ? studio.currentActions : []
+                            StyledButton {
+                                text: modelData.label
+                                implicitHeight: 22; implicitWidth: 62
+                                onClicked: studio.applyNodeLock(index)
+                            }
+                        }
+                        Item { Layout.fillWidth: true }
+                        StyledButton {
+                            visible: studio.isNodeLocked
+                            text: "Unlock"
+                            implicitHeight: 22; implicitWidth: 58
+                            onClicked: studio.clearNodeLock()
                         }
                     }
                 }

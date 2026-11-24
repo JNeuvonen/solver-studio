@@ -56,14 +56,10 @@ ApplicationWindow {
 
                 Item { Layout.preferredHeight: 12 }
 
-                // Primary Platform Navigation
+                // Primary Platform Navigation (only functional workspaces — zero empty stubs)
                 Repeater {
                     model: [
-                        { label: "Solver", glyph: "◈" },
-                        { label: "Library", glyph: "▦" },
-                        { label: "Hands", glyph: "▤" },
-                        { label: "Research", glyph: "◎" },
-                        { label: "Trainer", glyph: "△" }
+                        { label: "Solver", glyph: "◈" }
                     ]
                     Item {
                         Layout.fillWidth: true
