@@ -26,9 +26,9 @@ Item {
     property string rangeSearchText: ""
     property bool rangeFilterActive: rangeSearchText.trim().length > 0
     property var searchMask: computeSearchMask(rangeSearchText, st.boardList || [])
-    property var filtPrimary: computeFilteredPanel(activePanel, searchMask, rangeFilterActive)
-    property var filtLeft: computeFilteredPanel(st.left, searchMask, rangeFilterActive)
-    property var filtRight: computeFilteredPanel(st.right, searchMask, rangeFilterActive)
+    property var filtPrimary: computeFilteredPanel(activePanel, searchMask, rangeFilterActive, -1, rangeSearchText, st.boardList || [])
+    property var filtLeft: computeFilteredPanel(st.left, searchMask, rangeFilterActive, st.leftPt !== undefined ? Number(st.leftPt) : -1, rangeSearchText, st.boardList || [])
+    property var filtRight: computeFilteredPanel(st.right, searchMask, rangeFilterActive, st.rightPt !== undefined ? Number(st.rightPt) : -1, rangeSearchText, st.boardList || [])
 
     function rankVal(ch) {
         var idx = "23456789TJQKA".indexOf(String(ch || "").toUpperCase())
@@ -371,11 +371,12 @@ Item {
         return out
     }
 
-    function computeFilteredPanel(panel, mask, active) {
-        if (!panel || !panel.summary) return { summary: [], totalCombos: 0, aggPct: 0 }
+    function computeFilteredPanel(panel, mask, active, potType, queryStr, boardList) {
+        if (!panel || !panel.summary) return { summary: [], cells: [], totalCombos: 0, aggPct: 0 }
         if (!active || !panel.cells || !mask || mask.length < 169) {
             return {
                 summary: panel.summary,
+                cells: panel.cells || [],
                 totalCombos: Number(panel.totalCombos || 0),
                 aggPct: panelAggPct(panel)
             }
@@ -384,14 +385,53 @@ Item {
         var actW = []
         for (var a = 0; a < na; ++a) actW.push(0.0)
         var tot = 0.0
+        var outCells = []
+        var useExactCombos = (curStreet >= 0) && String(queryStr || "").trim().length > 0
+
         for (var i = 0; i < 169 && i < panel.cells.length; ++i) {
-            if (!mask[i]) continue
-            var cell = panel.cells[i]
-            var cw = Number(cell.combos || 0)
-            if (cw <= 1e-6 || !cell.probs) continue
-            tot += cw
-            for (var j = 0; j < na && j < cell.probs.length; ++j) {
-                actW[j] += cw * (Number(cell.probs[j] || 0) / 100.0)
+            var origCell = panel.cells[i]
+            if (!mask[i]) {
+                outCells.push(origCell)
+                continue
+            }
+            if (useExactCombos) {
+                var rawCombos = (potType >= 0) ? tr.explorerCombosForCellInPot(potType, i) : tr.explorerCombosForCell(i)
+                var kept = filterComboList(rawCombos, queryStr, boardList)
+                var cTot = 0.0
+                var cAct = []
+                for (var aa = 0; aa < na; ++aa) cAct.push(0.0)
+                for (var ci = 0; ci < kept.length; ++ci) {
+                    var rc = Number(kept[ci].reach || 0)
+                    if (rc <= 1e-7) continue
+                    cTot += rc
+                    var cp = kept[ci].probs || []
+                    for (var aj = 0; aj < na && aj < cp.length; ++aj) {
+                        cAct[aj] += rc * Number(cp[aj] || 0)
+                    }
+                }
+                var newProbs = []
+                for (var ak = 0; ak < na; ++ak) {
+                    newProbs.push(cTot > 1e-7 ? (cAct[ak] / cTot) : 0.0)
+                }
+                // Clone cell with suit-filtered probs & combo weight so matrix bars update accurately!
+                var cloned = Object.assign({}, origCell, {
+                    probs: newProbs,
+                    combos: cTot,
+                    reachPct: (origCell.combos > 1e-6) ? (Number(origCell.reachPct || 0) * (cTot / Number(origCell.combos))) : (cTot > 1e-6 ? 100.0 : 0.0)
+                })
+                outCells.push(cloned)
+                if (cTot > 1e-6) {
+                    tot += cTot
+                    for (var am = 0; am < na; ++am) actW[am] += cAct[am] / 100.0
+                }
+            } else {
+                outCells.push(origCell)
+                var cw = Number(origCell.combos || 0)
+                if (cw <= 1e-6 || !origCell.probs) continue
+                tot += cw
+                for (var j = 0; j < na && j < origCell.probs.length; ++j) {
+                    actW[j] += cw * (Number(origCell.probs[j] || 0) / 100.0)
+                }
             }
         }
         var outSum = []
@@ -403,7 +443,7 @@ Item {
             var lbl = String(orig.label || "").toLowerCase()
             if (lbl.indexOf("fold") < 0 && lbl.indexOf("check") < 0 && lbl.indexOf("call") < 0) agg += pct
         }
-        return { summary: outSum, totalCombos: tot, aggPct: agg }
+        return { summary: outSum, cells: outCells, totalCombos: tot, aggPct: agg }
     }
 
     function cellAggPct(cell) {
@@ -1522,7 +1562,7 @@ Item {
                         spacing: 2
 
                         Repeater {
-                            model: (activePanel.cells || [])
+                            model: (filtPrimary.cells && filtPrimary.cells.length === 169) ? filtPrimary.cells : (activePanel.cells || [])
                             Rectangle {
                                 id: mCell
                                 required property var modelData
@@ -1594,8 +1634,8 @@ Item {
                     border.width: 1
 
                     property int inspectIdx: selectedCellIdx >= 0 ? selectedCellIdx : hoveredCellIdx
-                    property var inspectCell: (inspectIdx >= 0 && activePanel.cells && inspectIdx < activePanel.cells.length)
-                                              ? activePanel.cells[inspectIdx] : null
+                    property var inspectCell: (inspectIdx >= 0 && filtPrimary.cells && inspectIdx < filtPrimary.cells.length)
+                                              ? filtPrimary.cells[inspectIdx] : null
                     property var inspectCombos: (inspectIdx >= 0 && curStreet >= 0)
                                                 ? filterComboList(tr.explorerCombosForCell(inspectIdx), rangeSearchText, st.boardList || [])
                                                 : []
@@ -1880,7 +1920,7 @@ Item {
                                 columns: 13; rows: 13; spacing: 2
 
                                 Repeater {
-                                    model: (st.left && st.left.cells) ? st.left.cells : []
+                                    model: (filtLeft.cells && filtLeft.cells.length === 169) ? filtLeft.cells : ((st.left && st.left.cells) ? st.left.cells : [])
                                     Rectangle {
                                         id: cCellL
                                         required property var modelData
@@ -1973,7 +2013,7 @@ Item {
                                 columns: 13; rows: 13; spacing: 2
 
                                 Repeater {
-                                    model: (st.right && st.right.cells) ? st.right.cells : []
+                                    model: (filtRight.cells && filtRight.cells.length === 169) ? filtRight.cells : ((st.right && st.right.cells) ? st.right.cells : [])
                                     Rectangle {
                                         id: cCellR
                                         required property var modelData
@@ -2060,7 +2100,7 @@ Item {
                                 columns: 13; rows: 13; spacing: 2
 
                                 Repeater {
-                                    model: (st.right && st.right.cells) ? st.right.cells : []
+                                    model: (filtRight.cells && filtRight.cells.length === 169) ? filtRight.cells : ((st.right && st.right.cells) ? st.right.cells : [])
                                     Rectangle {
                                         id: dCell
                                         required property var modelData
@@ -2126,8 +2166,8 @@ Item {
                     border.width: 1
 
                     property int inspectIdx: selectedCellIdx >= 0 ? selectedCellIdx : hoveredCellIdx
-                    property var lCell: (inspectIdx >= 0 && st.left && st.left.cells && inspectIdx < st.left.cells.length) ? st.left.cells[inspectIdx] : null
-                    property var rCell: (inspectIdx >= 0 && st.right && st.right.cells && inspectIdx < st.right.cells.length) ? st.right.cells[inspectIdx] : null
+                    property var lCell: (inspectIdx >= 0 && filtLeft.cells && inspectIdx < filtLeft.cells.length) ? filtLeft.cells[inspectIdx] : null
+                    property var rCell: (inspectIdx >= 0 && filtRight.cells && inspectIdx < filtRight.cells.length) ? filtRight.cells[inspectIdx] : null
                     property var lCombos: (inspectIdx >= 0 && st.leftPt !== undefined)
                                           ? filterComboList(tr.explorerCombosForCellInPot(Number(st.leftPt), inspectIdx), rangeSearchText, st.boardList || []) : []
                     property var rCombos: (inspectIdx >= 0 && st.rightPt !== undefined)
