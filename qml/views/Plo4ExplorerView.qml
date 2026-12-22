@@ -7,6 +7,7 @@ Item {
     id: root
     property var ex: studio.plo4Explorer
     property bool flopPickerOpen: false
+    property bool syntaxHelpOpen: false
     property int catTab: 0  // 0=Made, 1=Draws, 2=Blockers
 
     function suitColor(cardStr) {
@@ -43,13 +44,9 @@ Item {
         return "♣"
     }
 
-    Component.onCompleted: {
-        if (ex.flopList.length === 0 && ex.packType > 0) {
-            ex.refreshFlopList()
-        }
-        if (ex.packType > 0 && ex.flopList.length > 0 && ex.boardCards.length === 0) {
-            ex.flopIndex = ex.flopList[0].index
-        }
+    Component.onCompleted: ex.ensureLoaded()
+    onVisibleChanged: {
+        if (visible) ex.ensureLoaded()
     }
 
     ColumnLayout {
@@ -594,10 +591,9 @@ Item {
 
                     TextField {
                         id: monkerSearch
-                        Layout.preferredWidth: 320
+                        Layout.preferredWidth: 360
                         Layout.preferredHeight: 30
-                        placeholderText: "Monker search: AA**, JT98:ds, :nfd & !:pair, As* & :bnf..."
-                        text: ex.searchQuery
+                        placeholderText: "Monker PLO4: (AK)(QJ), JJ+, ss, $B, 9876+, :nfd !pair..."
                         onTextChanged: searchTimer.restart()
                         color: Theme.textPrimary
                         placeholderTextColor: Theme.textMuted
@@ -608,6 +604,14 @@ Item {
                             color: Theme.bgCanvas
                             border.color: monkerSearch.activeFocus ? Theme.accent : Theme.borderSubtle
                         }
+                        Connections {
+                            target: ex
+                            function onFilterChanged() {
+                                if (!monkerSearch.activeFocus && monkerSearch.text !== ex.searchQuery) {
+                                    monkerSearch.text = ex.searchQuery
+                                }
+                            }
+                        }
                         Timer {
                             id: searchTimer
                             interval: 120
@@ -615,14 +619,30 @@ Item {
                         }
                     }
 
-                    // Quick filter presets
+                    Rectangle {
+                        height: 26; width: 26; radius: 5
+                        color: root.syntaxHelpOpen ? Theme.accent : Theme.bgCanvas
+                        border.color: root.syntaxHelpOpen ? Theme.accentHover : Theme.borderSubtle
+                        Text {
+                            anchors.centerIn: parent; text: "?"
+                            color: root.syntaxHelpOpen ? "#FFFFFF" : Theme.textSecondary
+                            font.family: Theme.fontMono; font.pixelSize: 12; font.weight: Font.Bold
+                        }
+                        MouseArea {
+                            anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                            onClicked: root.syntaxHelpOpen = !root.syntaxHelpOpen
+                        }
+                    }
+
+                    // Quick Monker syntax presets
                     Row {
                         spacing: 4
                         Repeater {
                             model: ex.street === 0
-                                   ? ["AA**", "KK**", ":ds", ":rundown", "AKQJ:ds"]
-                                   : ["AA**", ":nfd", ":wrap", ":set", ":2p", ":bnf"]
+                                   ? ["AA", "JJ+", "(AK)(QJ)", "ds", "$0g", "9876+"]
+                                   : ["AA", "ss", "(AK)", ":nfd", ":wrap", ":set", ":2p", ":bnf"]
                             Rectangle {
+                                required property var modelData
                                 height: 26; width: qpLbl.implicitWidth + 14; radius: 5
                                 color: ex.searchQuery === modelData ? Theme.accent : Theme.bgCanvas
                                 border.color: Theme.borderSubtle
@@ -757,6 +777,51 @@ Item {
                                 }
                             }
                         }
+                    }
+                }
+            }
+        }
+
+        // =====================================================================
+        // 3A. MONKER PLO4 SYNTAX CHEAT-SHEET (collapsible via '?')
+        // =====================================================================
+        Rectangle {
+            visible: root.syntaxHelpOpen
+            Layout.fillWidth: true
+            Layout.preferredHeight: 62
+            radius: 8
+            color: "#0F172A"
+            border.color: "#38BDF8"
+            border.width: 1
+
+            ColumnLayout {
+                anchors.fill: parent
+                anchors.margins: 8
+                spacing: 4
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 12
+                    Text {
+                        text: "MONKER SYNTAX:"
+                        color: "#38BDF8"; font.family: Theme.fontMono; font.pixelSize: 10; font.weight: Font.Bold
+                    }
+                    Text {
+                        text: "Suits: (AK), (AK)(QJ), ss, As  ·  Ranges: JJ+, TT-66, AT+, 9876+, [A-T]  ·  Logic: , OR  |  space/: AND  |  ! NOT"
+                        color: Theme.textPrimary; font.family: Theme.fontMono; font.pixelSize: 10
+                        elide: Text.ElideRight; Layout.fillWidth: true
+                    }
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 12
+                    Text {
+                        text: "MACROS & TAGS:"
+                        color: "#A78BFA"; font.family: Theme.fontMono; font.pixelSize: 10; font.weight: Font.Bold
+                    }
+                    Text {
+                        text: "$B(T-A) $M(7-T) $Z(2-6) $W(wheel) $0g/$1g/$2g $ds $ss $rb $np $op  ·  Board: :set :2p :tp :ovp :str :fl :nfd :fd :wrap :oesd :bnf :bns"
+                        color: Theme.textSecondary; font.family: Theme.fontMono; font.pixelSize: 10
+                        elide: Text.ElideRight; Layout.fillWidth: true
                     }
                 }
             }

@@ -172,6 +172,7 @@ class Plo4ExplorerModel : public QObject {
   QObject* comboTableModel() { return &combo_model_; }
 
   Q_INVOKABLE void refreshFlopList();
+  Q_INVOKABLE void ensureLoaded();
   Q_INVOKABLE void takeAction(int actionIndex);
   Q_INVOKABLE void jumpToBreadcrumb(int crumbIndex);
   Q_INVOKABLE void selectRunoutCard(int cardIdx);

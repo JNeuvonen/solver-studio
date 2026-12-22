@@ -491,6 +491,22 @@ Plo4ExplorerModel::Plo4ExplorerModel(QObject* parent) : QObject(parent) {
   refreshFlopList();
 }
 
+void Plo4ExplorerModel::ensureLoaded() {
+  if (pack_type_ == 0) {
+    if (!pf_loaded_ || node_combos_.empty()) {
+      setPackType(0);
+    }
+    return;
+  }
+  if (!cur_flop_ || cur_flop_->pack_type != pack_type_ || node_combos_.empty()) {
+    refreshFlopList();
+    if (!all_flops_.empty()) {
+      flop_index_ = all_flops_.front().index;
+      loadFlop(pack_type_, flop_index_);
+    }
+  }
+}
+
 void Plo4ExplorerModel::setPackType(int pt) {
   if (pt < 0 || pt > 3) return;
   if (pack_type_ == pt && ((pt == 0 && pf_loaded_) || (pt > 0 && cur_flop_ && cur_flop_->pack_type == pt))) {
@@ -1843,70 +1859,359 @@ void Plo4ExplorerModel::rebuildFilteredView() {
     return;
   }
 
-  // Parse Monker / PPT + board-relative search query
-  // Supports comma-separated OR clauses, each containing '&'-separated AND terms with optional '!' negation
+  // Full Monker / PPT PLO4 Syntax Engine + board-relative semantic tags:
+  //   OR:  ',' or '|'     AND:  space, '&', or ':'     NOT:  '!' prefix
+  //   Monker suited groups:  (AK), (AK)(QJ), (AKQ), (A*)
+  //   Rank ranges:           JJ+, TT-66, AT+, 9876+, [A-T], [AKQ]
+  //   Macros:                $B(T-A) $M(7-T) $Z(2-6) $W(A2345) $H(8-A) $L(2-7) $F(JQK) $N(A)
+  //                          $R(rundown) $0g $1g $2g $ds $ss $rb $m $np $op $2p $3k
+  //   Postflop suit counts:  s, ss, sss, h, hh, d, dd, c, cc (plus exact cards As, Ks, Ts, J442)
+  //   Board tags:            :set :2p :tp :ovp :lp :str :fl :fh :quads :sf :air
+  //                          :nfd :fd :bdfd :wrap :oesd :gs :bnf :b2f :bts :bns
+  struct MonkerSlot {
+    uint16_t rmask = 0x1FFF;  // 13-bit rank mask (0=2..12=A)
+    uint8_t smask = 0x0F;     // 4-bit suit mask (0=c,1=d,2=h,3=s)
+    int8_t sgroup = -1;       // >=0: cards sharing same sgroup must share exact same suit!
+  };
+  struct MonkerPattern {
+    std::array<MonkerSlot, 4> cards{};
+    int n_groups = 0;  // distinct parenthesized suit groups (groups must have distinct suits!)
+  };
   struct Term {
     bool negate = false;
-    QString tag;  // Board-relative tag (starts with ':')
-    std::vector<float> range_270k;  // Non-empty if PPT range pattern
+    QString tag;  // Board-relative or structural tag
+    int req_suit = -1;
+    int req_suit_cnt = 0;
+    std::vector<MonkerPattern> patterns;  // OR of 4-card patterns (for JJ+, TT-66, 9876+, etc.)
+    std::vector<float> range_270k;        // Fallback PPT parser
   };
   struct Clause {
     std::vector<Term> terms;
   };
+
+  auto rank_bit = [](QChar ch) -> int {
+    switch (ch.toUpper().unicode()) {
+      case '2': return 0; case '3': return 1; case '4': return 2; case '5': return 3;
+      case '6': return 4; case '7': return 5; case '8': return 6; case '9': return 7;
+      case 'T': return 8; case 'J': return 9; case 'Q': return 10; case 'K': return 11;
+      case 'A': return 12; default: return -1;
+    }
+  };
+  auto suit_idx = [](QChar ch) -> int {
+    switch (ch.toLower().unicode()) {
+      case 'c': return 0; case 'd': return 1; case 'h': return 2; case 's': return 3;
+      default: return -1;
+    }
+  };
+  auto macro_rmask = [](const QString& m) -> uint16_t {
+    if (m == "b") return 0x1F00;  // T-A
+    if (m == "m") return 0x01E0;  // 7-T
+    if (m == "z") return 0x001F;  // 2-6
+    if (m == "w") return 0x100F;  // A,2,3,4,5
+    if (m == "h") return 0x1FC0;  // 8-A
+    if (m == "l") return 0x003F;  // 2-7
+    if (m == "f") return 0x0E00;  // J,Q,K
+    if (m == "n") return 0x1000;  // A
+    return 0;
+  };
+
+  // Parse a single Monker hand pattern (supports (AK), (AK)(QJ), [A-T], $B, exact suits As, *, x)
+  auto parse_single_pattern = [&](const QString& raw, MonkerPattern& out) -> bool {
+    out = MonkerPattern{};
+    int si = 0, cur_grp = -1, next_grp = 0;
+    int i = 0;
+    const int n = raw.size();
+    while (i < n && si < 4) {
+      QChar ch = raw[i];
+      if (ch == '(') {
+        if (cur_grp >= 0) return false;
+        cur_grp = next_grp++;
+        ++i;
+        continue;
+      }
+      if (ch == ')') {
+        if (cur_grp < 0) return false;
+        cur_grp = -1;
+        ++i;
+        continue;
+      }
+      MonkerSlot sl;
+      sl.sgroup = static_cast<int8_t>(cur_grp);
+      if (ch == '*' || ch == 'x' || ch == 'X') {
+        sl.rmask = 0x1FFF;
+        ++i;
+        if (i < n && suit_idx(raw[i]) >= 0 && raw[i].isLower()) {
+          sl.smask = static_cast<uint8_t>(1u << suit_idx(raw[i]));
+          ++i;
+        }
+      } else if (ch == '$') {
+        if (i + 1 >= n) return false;
+        QString mk = raw.mid(i + 1, 1).toLower();
+        uint16_t mm = macro_rmask(mk);
+        if (mm == 0) return false;
+        sl.rmask = mm;
+        i += 2;
+        if (i < n && suit_idx(raw[i]) >= 0 && raw[i].isLower()) {
+          sl.smask = static_cast<uint8_t>(1u << suit_idx(raw[i]));
+          ++i;
+        }
+      } else if (ch == '[') {
+        int close = raw.indexOf(']', i);
+        if (close < 0) return false;
+        QString ins = raw.mid(i + 1, close - i - 1);
+        sl.rmask = 0;
+        if (ins.size() == 3 && ins[1] == '-') {
+          int r1 = rank_bit(ins[0]), r2 = rank_bit(ins[2]);
+          if (r1 < 0 || r2 < 0) return false;
+          if (r1 > r2) std::swap(r1, r2);
+          for (int r = r1; r <= r2; ++r) sl.rmask |= static_cast<uint16_t>(1u << r);
+        } else {
+          for (QChar ic : ins) {
+            int r = rank_bit(ic);
+            if (r < 0) return false;
+            sl.rmask |= static_cast<uint16_t>(1u << r);
+          }
+        }
+        i = close + 1;
+        if (i < n && suit_idx(raw[i]) >= 0 && raw[i].isLower()) {
+          sl.smask = static_cast<uint8_t>(1u << suit_idx(raw[i]));
+          ++i;
+        }
+      } else {
+        int r = rank_bit(ch);
+        if (r < 0) return false;
+        sl.rmask = static_cast<uint16_t>(1u << r);
+        ++i;
+        if (i < n && suit_idx(raw[i]) >= 0 && raw[i].isLower()) {
+          sl.smask = static_cast<uint8_t>(1u << suit_idx(raw[i]));
+          ++i;
+        }
+      }
+      out.cards[static_cast<size_t>(si++)] = sl;
+    }
+    if (cur_grp >= 0 && i < n && raw[i] == ')') { cur_grp = -1; ++i; }
+    if (i != n || cur_grp >= 0 || si == 0) return false;
+    out.n_groups = next_grp;
+    return true;
+  };
+
+  // Match a 4-card combo against a MonkerPattern (exact backtracking over 24 permutations + suit groups!)
+  auto match_monker_pattern = [](const MonkerPattern& pat, const int ranks[4], const int suits[4]) -> bool {
+    static constexpr int kPerms[24][4] = {
+        {0, 1, 2, 3}, {0, 1, 3, 2}, {0, 2, 1, 3}, {0, 2, 3, 1}, {0, 3, 1, 2}, {0, 3, 2, 1},
+        {1, 0, 2, 3}, {1, 0, 3, 2}, {1, 2, 0, 3}, {1, 2, 3, 0}, {1, 3, 0, 2}, {1, 3, 2, 0},
+        {2, 0, 1, 3}, {2, 0, 3, 1}, {2, 1, 0, 3}, {2, 1, 3, 0}, {2, 3, 0, 1}, {2, 3, 1, 0},
+        {3, 0, 1, 2}, {3, 0, 2, 1}, {3, 1, 0, 2}, {3, 1, 2, 0}, {3, 2, 0, 1}, {3, 2, 1, 0},
+    };
+    for (const auto& p : kPerms) {
+      bool ok = true;
+      int grp_suit[4] = {-1, -1, -1, -1};
+      for (int k = 0; k < 4; ++k) {
+        const auto& sl = pat.cards[static_cast<size_t>(k)];
+        const int rk = ranks[p[k]], su = suits[p[k]];
+        if (!((sl.rmask >> rk) & 1) || !((sl.smask >> su) & 1)) { ok = false; break; }
+        if (sl.sgroup >= 0) {
+          if (grp_suit[sl.sgroup] < 0) grp_suit[sl.sgroup] = su;
+          else if (grp_suit[sl.sgroup] != su) { ok = false; break; }
+        }
+      }
+      if (!ok) continue;
+      // Distinct parenthesized suit groups like (AK)(QJ) must use distinct suits!
+      if (pat.n_groups >= 2) {
+        for (int g0 = 0; g0 < pat.n_groups && ok; ++g0)
+          for (int g1 = g0 + 1; g1 < pat.n_groups; ++g1)
+            if (grp_suit[g0] >= 0 && grp_suit[g0] == grp_suit[g1]) { ok = false; break; }
+      }
+      if (ok) return true;
+    }
+    return false;
+  };
+
   std::vector<Clause> clauses;
   const QString qtrim = search_query_.trimmed();
   if (!qtrim.isEmpty()) {
-    for (const QString& raw_clause : qtrim.split(QLatin1Char(','), Qt::SkipEmptyParts)) {
+    // Split OR clauses on ',' or '|'
+    QString norm_or = qtrim;
+    norm_or.replace(QLatin1Char('|'), QLatin1Char(','));
+    for (const QString& raw_clause : norm_or.split(QLatin1Char(','), Qt::SkipEmptyParts)) {
       Clause cl;
-      for (const QString& raw_term : raw_clause.split(QLatin1Char('&'), Qt::SkipEmptyParts)) {
-        QString t = raw_term.trimmed();
+      // Tokenize AND terms on '&' or whitespace (preserving ':tag' tokens intact)
+      QString cstr = raw_clause;
+      cstr.replace(QLatin1Char('&'), QLatin1Char(' '));
+      QStringList raw_tokens = cstr.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+      // Expand inline ':tag' or ':' AND separator (e.g. "JT98:ds", "AA:KK", "AA$ds", "AA:!rb")
+      static const QStringList kBoardTags = {
+          ":fd", ":nfd", ":bdfd", ":wrap", ":oesd", ":gs",
+          ":set", ":2p", ":tp", ":ovp", ":lp", ":str", ":fl", ":fh", ":quads", ":sf", ":air",
+          ":bnf", ":b2f", ":bts", ":bns",
+          ":aa", ":kk", ":ds", ":ss", ":rb", ":rundown", ":bw",
+          ":mono", ":pair", ":op", ":np", ":3k", ":trips", ":0g", ":1g", ":2g",
+      };
+      QStringList tokens;
+      for (const QString& rt : raw_tokens) {
+        if (rt.startsWith(QLatin1Char(':')) || rt.startsWith(QStringLiteral("!:"))) {
+          tokens.push_back(rt);
+        } else if (rt.contains(QLatin1Char(':'))) {
+          auto parts = rt.split(QLatin1Char(':'), Qt::SkipEmptyParts);
+          for (int pi = 0; pi < parts.size(); ++pi) {
+            if (pi == 0) {
+              tokens.push_back(parts[pi]);
+            } else {
+              const QString cand = QStringLiteral(":") + parts[pi].toLower();
+              if (kBoardTags.contains(cand)) {
+                tokens.push_back(QStringLiteral(":") + parts[pi]);
+              } else if (parts[pi].startsWith(QLatin1Char('!')) &&
+                         kBoardTags.contains(QStringLiteral(":") + parts[pi].mid(1).toLower())) {
+                tokens.push_back(QStringLiteral("!:") + parts[pi].mid(1));
+              } else {
+                tokens.push_back(parts[pi]);
+              }
+            }
+          }
+        } else {
+          tokens.push_back(rt);
+        }
+      }
+
+      for (QString t : tokens) {
+        t = t.trimmed();
         if (t.isEmpty()) continue;
         Term tm;
         if (t.startsWith(QLatin1Char('!'))) {
           tm.negate = true;
           t = t.mid(1).trimmed();
         }
-        QString tl = t.toLower();
-        static const QStringList kBoardTags = {
-            ":fd", ":nfd", ":bdfd", ":wrap", ":oesd", ":gs",
-            ":set", ":2p", ":tp", ":ovp", ":lp", ":str", ":fl", ":fh", ":quads", ":sf", ":air",
-            ":bnf", ":b2f", ":bts", ":bns",
-            ":aa", ":kk", ":ds", ":ss", ":rb", ":rundown", ":bw",
-        };
+        if (t.isEmpty()) continue;
+        const QString tl = t.toLower();
+
         if (kBoardTags.contains(tl)) {
           tm.tag = tl;
+        } else if (tl == "ds" || tl == "$ds") {
+          tm.tag = QStringLiteral(":ds");
+        } else if (tl == "$ss" || (tl == "ss" && street_ == 0)) {
+          tm.tag = QStringLiteral(":ss");
+        } else if (tl == "rb" || tl == "$rb" || tl == "rr" || tl == "$rr") {
+          tm.tag = QStringLiteral(":rb");
+        } else if (tl == "mono" || tl == "$m" || tl == "$mono") {
+          tm.tag = QStringLiteral(":mono");
+        } else if (tl == "np" || tl == "$np" || tl == "unpaired") {
+          tm.tag = QStringLiteral(":np");
+        } else if (tl == "op" || tl == "$op" || tl == "pair") {
+          tm.tag = QStringLiteral(":op");
+        } else if (tl == "2p" || tl == "$2p" || tl == "2pair") {
+          tm.tag = QStringLiteral(":2p_pf");
+        } else if (tl == "3k" || tl == "$3k" || tl == "trips") {
+          tm.tag = QStringLiteral(":3k");
+        } else if (tl == "$r" || tl == "rundown") {
+          tm.tag = QStringLiteral(":rundown");
+        } else if (tl == "$0g" || tl == "0g") {
+          tm.tag = QStringLiteral(":0g");
+        } else if (tl == "$1g" || tl == "1g") {
+          tm.tag = QStringLiteral(":1g");
+        } else if (tl == "$2g" || tl == "2g") {
+          tm.tag = QStringLiteral(":2g");
+        } else if ((tl == "s" || tl == "ss" || tl == "sss" || tl == "ssss" ||
+                    tl == "h" || tl == "hh" || tl == "hhh" || tl == "hhhh" ||
+                    tl == "d" || tl == "dd" || tl == "ddd" || tl == "dddd" ||
+                    tl == "c" || tl == "cc" || tl == "ccc" || tl == "cccc") &&
+                   (tl.size() == 1 || tl[0] == tl[1])) {
+          // Bare postflop suit count filter: e.g. "s" (>=1 spade), "ss" (>=2 spades = flush/FD), "hh", "dd", "cc"
+          tm.req_suit = suit_idx(tl[0]);
+          tm.req_suit_cnt = tl.size();
         } else {
-          // Normalize Monker :ds / :ss / :rb / trailing ds/ss/rb and lowercase ranks to PPT $ syntax
-          QString ppt = t;
-          ppt.replace(QStringLiteral(":ds"), QStringLiteral("$ds"), Qt::CaseInsensitive);
-          ppt.replace(QStringLiteral(":ss"), QStringLiteral("$ss"), Qt::CaseInsensitive);
-          ppt.replace(QStringLiteral(":rb"), QStringLiteral("$rb"), Qt::CaseInsensitive);
-          ppt.replace(QStringLiteral(":mono"), QStringLiteral("$m"), Qt::CaseInsensitive);
-          ppt.replace(QStringLiteral(":pair"), QStringLiteral("$op"), Qt::CaseInsensitive);
-          ppt.replace(QStringLiteral(":2pair"), QStringLiteral("$2p"), Qt::CaseInsensitive);
-          ppt.replace(QStringLiteral(":np"), QStringLiteral("$np"), Qt::CaseInsensitive);
-          // Support shorthand suffixes like "at65ds", "9763ss", "aakkrb" without ':' or '$'
-          if (!ppt.contains(QLatin1Char('$'))) {
-            if (ppt.endsWith(QStringLiteral("ds"), Qt::CaseInsensitive) && ppt.size() >= 4)
-              ppt = ppt.left(ppt.size() - 2) + QStringLiteral("$ds");
-            else if (ppt.endsWith(QStringLiteral("ss"), Qt::CaseInsensitive) && ppt.size() >= 4)
-              ppt = ppt.left(ppt.size() - 2) + QStringLiteral("$ss");
-            else if (ppt.endsWith(QStringLiteral("rb"), Qt::CaseInsensitive) && ppt.size() >= 4)
-              ppt = ppt.left(ppt.size() - 2) + QStringLiteral("$rb");
+          // Handle Monker rank ranges: JJ+, TT-66, AT+, 9876+
+          bool expanded = false;
+          if (t.endsWith(QLatin1Char('+')) && t.size() >= 3) {
+            QString base = t.left(t.size() - 1);
+            if (base.size() == 2 && rank_bit(base[0]) >= 0 && rank_bit(base[0]) == rank_bit(base[1])) {
+              // Pair+: JJ+ -> JJ, QQ, KK, AA
+              int r0 = rank_bit(base[0]);
+              for (int r = r0; r <= 12; ++r) {
+                MonkerPattern mp;
+                mp.cards[0].rmask = static_cast<uint16_t>(1u << r);
+                mp.cards[1].rmask = static_cast<uint16_t>(1u << r);
+                tm.patterns.push_back(mp);
+              }
+              expanded = true;
+            } else if (base.size() == 2 && rank_bit(base[0]) > rank_bit(base[1]) && rank_bit(base[1]) >= 0) {
+              // High+kicker+: AT+ -> AT, AJ, AQ, AK
+              int hi = rank_bit(base[0]), lo = rank_bit(base[1]);
+              for (int r = lo; r < hi; ++r) {
+                MonkerPattern mp;
+                mp.cards[0].rmask = static_cast<uint16_t>(1u << hi);
+                mp.cards[1].rmask = static_cast<uint16_t>(1u << r);
+                tm.patterns.push_back(mp);
+              }
+              expanded = true;
+            } else if (base.size() == 4 && rank_bit(base[0]) >= 0 && rank_bit(base[1]) >= 0 &&
+                       rank_bit(base[2]) >= 0 && rank_bit(base[3]) >= 0) {
+              // 4-card rundown+: 9876+ -> shift all 4 ranks up until top hits A
+              int rs[4] = {rank_bit(base[0]), rank_bit(base[1]), rank_bit(base[2]), rank_bit(base[3])};
+              int max_r = std::max({rs[0], rs[1], rs[2], rs[3]});
+              for (int sh = 0; max_r + sh <= 12; ++sh) {
+                MonkerPattern mp;
+                for (int k = 0; k < 4; ++k) mp.cards[static_cast<size_t>(k)].rmask = static_cast<uint16_t>(1u << (rs[k] + sh));
+                tm.patterns.push_back(mp);
+              }
+              expanded = true;
+            }
+          } else if (t.size() == 5 && t[2] == QLatin1Char('-') &&
+                     rank_bit(t[0]) >= 0 && rank_bit(t[0]) == rank_bit(t[1]) &&
+                     rank_bit(t[3]) >= 0 && rank_bit(t[3]) == rank_bit(t[4])) {
+            // Pair range: TT-66
+            int r1 = rank_bit(t[0]), r2 = rank_bit(t[3]);
+            if (r1 > r2) std::swap(r1, r2);
+            for (int r = r1; r <= r2; ++r) {
+              MonkerPattern mp;
+              mp.cards[0].rmask = static_cast<uint16_t>(1u << r);
+              mp.cards[1].rmask = static_cast<uint16_t>(1u << r);
+              tm.patterns.push_back(mp);
+            }
+            expanded = true;
           }
-          // Uppercase rank letters before any '$' modifier (keep suit letters c/d/h/s lowercase if preceded by rank)
-          int dol = ppt.indexOf(QLatin1Char('$'));
-          QString head = (dol >= 0) ? ppt.left(dol) : ppt;
-          QString tail = (dol >= 0) ? ppt.mid(dol) : QString();
-          for (int i = 0; i < head.size(); ++i) {
-            QChar ch = head[i];
-            if (ch == 'a' || ch == 'k' || ch == 'q' || ch == 'j' || ch == 't') head[i] = ch.toUpper();
-          }
-          ppt = head + tail;
-          try {
-            tm.range_270k = solver::parse_plo4_range(ppt.toStdString());
-          } catch (...) {
-            tm.range_270k.clear();
+
+          if (!expanded) {
+            // Support trailing $ds/$ss/$rb/$np/$op/$2p/$3k or ds/rb attached directly (e.g. "JT98ds", "AA$ds")
+            QString pat_s = t;
+            QString extra_tag;
+            static const std::pair<const char*, const char*> kDollarSuffixes[] = {
+                {"$ds", ":ds"}, {"$ss", ":ss"}, {"$rb", ":rb"}, {"$rr", ":rb"},
+                {"$np", ":np"}, {"$op", ":op"}, {"$2p", ":2p_pf"}, {"$3k", ":3k"},
+                {"$0g", ":0g"}, {"$1g", ":1g"}, {"$2g", ":2g"},
+            };
+            for (const auto& [suf, tg] : kDollarSuffixes) {
+              const QString qs = QString::fromLatin1(suf);
+              if (pat_s.endsWith(qs, Qt::CaseInsensitive) && pat_s.size() > qs.size()) {
+                pat_s = pat_s.left(pat_s.size() - qs.size());
+                extra_tag = QString::fromLatin1(tg);
+                break;
+              }
+            }
+            if (extra_tag.isEmpty() && !pat_s.contains(QLatin1Char('$'))) {
+              if (pat_s.endsWith(QStringLiteral("ds"), Qt::CaseInsensitive) && pat_s.size() >= 4) {
+                pat_s = pat_s.left(pat_s.size() - 2);
+                extra_tag = QStringLiteral(":ds");
+              } else if (pat_s.endsWith(QStringLiteral("rb"), Qt::CaseInsensitive) && pat_s.size() >= 4) {
+                pat_s = pat_s.left(pat_s.size() - 2);
+                extra_tag = QStringLiteral(":rb");
+              }
+            }
+            MonkerPattern mp;
+            if (parse_single_pattern(pat_s, mp)) {
+              tm.patterns.push_back(mp);
+              if (!extra_tag.isEmpty()) {
+                Term extra;
+                extra.tag = extra_tag;
+                cl.terms.push_back(std::move(extra));
+              }
+            } else {
+              // Fallback to solver::parse_plo4_range for any exotic PPT expression
+              try {
+                tm.range_270k = solver::parse_plo4_range(t.toStdString());
+              } catch (...) {
+                tm.range_270k.clear();
+              }
+            }
           }
         }
         cl.terms.push_back(std::move(tm));
@@ -1917,6 +2222,24 @@ void Plo4ExplorerModel::rebuildFilteredView() {
 
   auto matches_query = [&](const NodeComboData& d) -> bool {
     if (clauses.empty()) return true;
+    int ranks[4], suits[4];
+    int scnt[4] = {0, 0, 0, 0};
+    int rcnt[13] = {};
+    for (int k = 0; k < 4; ++k) {
+      ranks[k] = solver::card_rank(d.cards[k]);
+      suits[k] = solver::card_suit(d.cards[k]);
+      scnt[suits[k]]++;
+      rcnt[ranks[k]]++;
+    }
+    int max_r_mult = 0, pair_r_cnt = 0;
+    for (int r = 0; r < 13; ++r) {
+      if (rcnt[r] > max_r_mult) max_r_mult = rcnt[r];
+      if (rcnt[r] == 2) ++pair_r_cnt;
+    }
+    int s_ranks[4] = {ranks[0], ranks[1], ranks[2], ranks[3]};
+    std::sort(s_ranks, s_ranks + 4);
+    int span = (max_r_mult == 1) ? (s_ranks[3] - s_ranks[0]) : 99;
+
     std::array<solver::Card, 4> sc = d.cards;
     std::sort(sc.begin(), sc.end());
     size_t gidx = static_cast<size_t>(solver::choose(sc[3], 4) + solver::choose(sc[2], 3) +
@@ -1925,7 +2248,13 @@ void Plo4ExplorerModel::rebuildFilteredView() {
       bool all_ok = true;
       for (const auto& tm : cl.terms) {
         bool hit = false;
-        if (!tm.tag.isEmpty()) {
+        if (tm.req_suit >= 0) {
+          hit = (scnt[tm.req_suit] >= tm.req_suit_cnt);
+        } else if (!tm.patterns.empty()) {
+          for (const auto& mp : tm.patterns) {
+            if (match_monker_pattern(mp, ranks, suits)) { hit = true; break; }
+          }
+        } else if (!tm.tag.isEmpty()) {
           const auto mb = static_cast<solver::MadeBucket>(d.made_bucket);
           const auto db = static_cast<solver::DrawBucket>(d.draw_bucket);
           if (tm.tag == ":nfd") hit = (db == solver::DrawBucket::NutFD);
@@ -1949,6 +2278,14 @@ void Plo4ExplorerModel::rebuildFilteredView() {
           else if (tm.tag == ":b2f") hit = (d.blockers & solver::kBlock2ndFlush) != 0;
           else if (tm.tag == ":bts") hit = (d.blockers & solver::kBlockTopSet) != 0;
           else if (tm.tag == ":bns") hit = (d.blockers & solver::kBlockNutStraight) != 0;
+          else if (tm.tag == ":mono") hit = (scnt[0] == 4 || scnt[1] == 4 || scnt[2] == 4 || scnt[3] == 4);
+          else if (tm.tag == ":np") hit = (max_r_mult == 1);
+          else if (tm.tag == ":op" || tm.tag == ":pair") hit = (max_r_mult == 2 && pair_r_cnt == 1);
+          else if (tm.tag == ":2p_pf") hit = (pair_r_cnt == 2);
+          else if (tm.tag == ":3k" || tm.tag == ":trips") hit = (max_r_mult >= 3);
+          else if (tm.tag == ":0g") hit = (span == 3);
+          else if (tm.tag == ":1g") hit = (span <= 4);
+          else if (tm.tag == ":2g") hit = (span <= 5);
           else {
             uint8_t pf = (street_ == 0) ? d.pf_class_flags : computePreflopClassFlags(d.cards);
             if (tm.tag == ":aa") hit = (pf & (1u << 0)) != 0;
@@ -2240,9 +2577,9 @@ void Plo4ExplorerModel::openFromTrainer(int trainerPotType, int flopIdx, int tar
   selected_draw_ = -1;
   selected_blocker_ = 0;
 
-  if (targetStreet == 0 && preflopNodeId >= 0) {
+  if (targetStreet == 0) {
     setPackType(0);
-    if (pf_loaded_ && preflopNodeId < static_cast<int>(pf_tree_.nodes.size())) {
+    if (pf_loaded_ && preflopNodeId >= 0 && preflopNodeId < static_cast<int>(pf_tree_.nodes.size())) {
       pf_node_id_ = preflopNodeId;
       crumb_stack_.clear();
       crumb_stack_.push_back({0, preflopNodeId, QStringLiteral("Preflop Node"),

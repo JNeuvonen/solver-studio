@@ -701,6 +701,8 @@ Item {
                                         studio.explorerGame = gameTab.modelData.id
                                         if (gameTab.modelData.id === 0 && (!tr.explorerState || (!tr.explorerState.primary && !tr.explorerState.right))) {
                                             tr.openExplorer(-1, -1, false)
+                                        } else if (gameTab.modelData.id === 1) {
+                                            plo4Ex.ensureLoaded()
                                         }
                                     }
                                 }
