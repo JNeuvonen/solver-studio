@@ -199,7 +199,7 @@ class MonkerPlo4Filter {
               }
             }
             MonkerPattern mp;
-            if (parseSinglePattern(pat_s, mp)) {
+            if (parseSinglePattern(pat_s, mp, isPreflop)) {
               tm.patterns.push_back(mp);
               if (!extra_tag.isEmpty()) {
                 Term extra;
@@ -372,9 +372,18 @@ class MonkerPlo4Filter {
     return 0;
   }
 
-  static bool parseSinglePattern(const QString& raw, MonkerPattern& out) {
+  static bool parseSinglePattern(const QString& raw, MonkerPattern& out, bool isPreflop) {
     out = MonkerPattern{};
     int si = 0, cur_grp = -1, next_grp = 0;
+    int explicit_suit_grp[4] = {-1, -1, -1, -1};
+    auto apply_suit = [&](MonkerSlot& sl, int su) {
+      if (isPreflop) {
+        if (explicit_suit_grp[su] < 0) explicit_suit_grp[su] = next_grp++;
+        sl.sgroup = static_cast<int8_t>(explicit_suit_grp[su]);
+      } else {
+        sl.smask = static_cast<uint8_t>(1u << su);
+      }
+    };
     int i = 0;
     const int n = raw.size();
     while (i < n && si < 4) {
@@ -396,8 +405,8 @@ class MonkerPlo4Filter {
       if (ch == '*' || ch == 'x' || ch == 'X') {
         sl.rmask = 0x1FFF;
         ++i;
-        if (i < n && suitBit(raw[i]) >= 0 && raw[i].isLower()) {
-          sl.smask = static_cast<uint8_t>(1u << suitBit(raw[i]));
+        if (i < n && suitBit(raw[i]) >= 0) {
+          apply_suit(sl, suitBit(raw[i]));
           ++i;
         }
       } else if (ch == '$') {
@@ -406,8 +415,8 @@ class MonkerPlo4Filter {
         if (mm == 0) return false;
         sl.rmask = mm;
         i += 2;
-        if (i < n && suitBit(raw[i]) >= 0 && raw[i].isLower()) {
-          sl.smask = static_cast<uint8_t>(1u << suitBit(raw[i]));
+        if (i < n && suitBit(raw[i]) >= 0) {
+          apply_suit(sl, suitBit(raw[i]));
           ++i;
         }
       } else if (ch == '[') {
@@ -428,8 +437,8 @@ class MonkerPlo4Filter {
           }
         }
         i = close + 1;
-        if (i < n && suitBit(raw[i]) >= 0 && raw[i].isLower()) {
-          sl.smask = static_cast<uint8_t>(1u << suitBit(raw[i]));
+        if (i < n && suitBit(raw[i]) >= 0) {
+          apply_suit(sl, suitBit(raw[i]));
           ++i;
         }
       } else {
@@ -437,8 +446,8 @@ class MonkerPlo4Filter {
         if (r < 0) return false;
         sl.rmask = static_cast<uint16_t>(1u << r);
         ++i;
-        if (i < n && suitBit(raw[i]) >= 0 && raw[i].isLower()) {
-          sl.smask = static_cast<uint8_t>(1u << suitBit(raw[i]));
+        if (i < n && suitBit(raw[i]) >= 0) {
+          apply_suit(sl, suitBit(raw[i]));
           ++i;
         }
       }
