@@ -1021,35 +1021,117 @@ Item {
                     // Search & Sort Controls
                     RowLayout {
                         Layout.fillWidth: true
-                        spacing: 10
+                        spacing: 8
 
                         Rectangle {
-                            Layout.preferredWidth: 230
+                            Layout.preferredWidth: pf.isNlhe ? 230 : 310
                             height: 30
                             radius: Theme.radiusMd
                             color: Theme.bgCanvas
-                            border.color: Theme.borderDefault
+                            border.color: searchBox.activeFocus ? Theme.accent : Theme.borderDefault
                             border.width: 1
 
                             TextInput {
                                 id: searchBox
                                 anchors.fill: parent
                                 anchors.leftMargin: 10
-                                anchors.rightMargin: 10
+                                anchors.rightMargin: 24
                                 verticalAlignment: TextInput.AlignVCenter
                                 color: Theme.textPrimary
                                 font.family: Theme.fontMono
                                 font.pixelSize: 12
-                                onTextChanged: pf.searchQuery = text
+                                onTextChanged: pfSearchTimer.restart()
+
+                                Connections {
+                                    target: pf
+                                    function onViewChanged() {
+                                        if (!searchBox.activeFocus && searchBox.text !== pf.searchQuery) {
+                                            searchBox.text = pf.searchQuery
+                                        }
+                                    }
+                                }
+                                Timer {
+                                    id: pfSearchTimer
+                                    interval: 100
+                                    onTriggered: pf.searchQuery = searchBox.text
+                                }
 
                                 Text {
                                     anchors.fill: parent
                                     verticalAlignment: Text.AlignVCenter
-                                    text: pf.isNlhe ? "Search hand (AA, AKs, JTo, 77)..." : "Search hand (AA, JT98, ds, KK72)..."
+                                    text: pf.isNlhe ? "Search hand (AA, AKs, JTo, 77)..." : "Monker PLO4: (AK)(QJ), JJ+, $0g, AA:ds..."
                                     color: Theme.textMuted
                                     font.family: Theme.fontSans
                                     font.pixelSize: 11
+                                    elide: Text.ElideRight
                                     visible: searchBox.text.length === 0
+                                }
+                            }
+
+                            Text {
+                                visible: searchBox.text.length > 0
+                                anchors.right: parent.right
+                                anchors.rightMargin: 8
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: "✕"
+                                color: Theme.textMuted
+                                font.pixelSize: 11
+                                font.weight: Font.Bold
+                                MouseArea {
+                                    anchors.fill: parent
+                                    anchors.margins: -4
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        searchBox.text = ""
+                                        pf.searchQuery = ""
+                                    }
+                                }
+                            }
+                        }
+
+                        // Collapsible Monker PLO4 Syntax Guide ('?')
+                        Rectangle {
+                            id: pfHelpBtn
+                            property bool helpOpen: false
+                            visible: !pf.isNlhe
+                            height: 26; width: 26; radius: Theme.radiusSm
+                            color: pfHelpBtn.helpOpen ? Theme.accent : Theme.bgElevated
+                            border.color: pfHelpBtn.helpOpen ? Theme.accentHover : Theme.borderSubtle
+                            Text {
+                                anchors.centerIn: parent; text: "?"
+                                color: pfHelpBtn.helpOpen ? "#FFFFFF" : Theme.textSecondary
+                                font.family: Theme.fontMono; font.pixelSize: 12; font.weight: Font.Bold
+                            }
+                            MouseArea {
+                                anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                                onClicked: pfHelpBtn.helpOpen = !pfHelpBtn.helpOpen
+                            }
+                        }
+
+                        // Quick Monker PLO4 presets
+                        Row {
+                            visible: !pf.isNlhe
+                            spacing: 4
+                            Repeater {
+                                model: ["AA", "JJ+", "(AK)(QJ)", "ds", "$0g", "9876+"]
+                                Rectangle {
+                                    required property var modelData
+                                    height: 24; width: pfQpLbl.implicitWidth + 12; radius: Theme.radiusSm
+                                    color: pf.searchQuery === modelData ? Theme.accent : Theme.bgElevated
+                                    border.color: pf.searchQuery === modelData ? Theme.accentHover : Theme.borderSubtle
+                                    Text {
+                                        id: pfQpLbl; anchors.centerIn: parent
+                                        text: modelData
+                                        color: pf.searchQuery === modelData ? "#FFFFFF" : Theme.textSecondary
+                                        font.family: Theme.fontMono; font.pixelSize: 10
+                                    }
+                                    MouseArea {
+                                        anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            searchBox.text = modelData
+                                            pf.searchQuery = modelData
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1094,6 +1176,75 @@ Item {
                             color: Theme.textMuted
                             font.family: Theme.fontMono
                             font.pixelSize: 11
+                        }
+                    }
+
+                    // Collapsible Monker PLO4 Syntax Cheat-Sheet
+                    Rectangle {
+                        visible: !pf.isNlhe && pfHelpBtn.helpOpen
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 50
+                        radius: Theme.radiusMd
+                        color: "#0F172A"
+                        border.color: "#38BDF8"
+                        border.width: 1
+                        ColumnLayout {
+                            anchors.fill: parent
+                            anchors.margins: 6
+                            spacing: 2
+                            Text {
+                                text: "MONKER PLO4:  (AK), (AK)(QJ) suited groups  ·  JJ+, TT-66, AT+, 9876+, [A-T], *  ·  , OR  |  space/: AND  |  ! NOT"
+                                color: Theme.textPrimary; font.family: Theme.fontMono; font.pixelSize: 10
+                                elide: Text.ElideRight; Layout.fillWidth: true
+                            }
+                            Text {
+                                text: "MACROS:  $B(T-A)  $M(7-T)  $Z(2-6)  $W(A2345)  $0g/$1g/$2g  $ds  $ss  $rb  $np  $op  $2p  $3k  (e.g. AA:ds, (AK)(QJ) !pair)"
+                                color: Theme.textSecondary; font.family: Theme.fontMono; font.pixelSize: 10
+                                elide: Text.ElideRight; Layout.fillWidth: true
+                            }
+                        }
+                    }
+
+                    // Live Filtered Subset Strategy Bar (PLO4)
+                    RowLayout {
+                        visible: !pf.isNlhe && (pf.searchQuery.length > 0 || pf.selectedCategory > 0 || pf.selectedSuitFilter > 0) && pf.filteredActions.length > 0
+                        Layout.fillWidth: true
+                        spacing: 10
+
+                        Text {
+                            text: "Filtered: " + pf.filteredPct.toFixed(1) + "% (" + pf.filteredCombos.toFixed(0) + " combos)"
+                            color: "#7DD3FC"
+                            font.family: Theme.fontMono
+                            font.pixelSize: 11
+                            font.weight: Font.DemiBold
+                        }
+
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 16
+                            radius: 4
+                            color: Theme.bgCanvas
+                            clip: true
+                            Row {
+                                anchors.fill: parent
+                                Repeater {
+                                    model: pf.filteredActions
+                                    Rectangle {
+                                        width: Math.max(0, parent.width * (modelData.pct / 100.0))
+                                        height: parent.height
+                                        color: modelData.color
+                                        Text {
+                                            visible: parent.width >= 48
+                                            anchors.centerIn: parent
+                                            text: modelData.label + " " + modelData.pct.toFixed(0) + "%"
+                                            color: "#FFFFFF"
+                                            font.family: Theme.fontMono
+                                            font.pixelSize: 9
+                                            font.weight: Font.Bold
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
 

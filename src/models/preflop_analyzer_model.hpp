@@ -81,6 +81,9 @@ class PreflopAnalyzerModel : public QObject {
   Q_PROPERTY(QString activePlayer READ activePlayer NOTIFY viewChanged)
   Q_PROPERTY(double activeReachPct READ activeReachPct NOTIFY viewChanged)
   Q_PROPERTY(int filteredHandCount READ filteredHandCount NOTIFY viewChanged)
+  Q_PROPERTY(double filteredCombos READ filteredCombos NOTIFY viewChanged)
+  Q_PROPERTY(double filteredPct READ filteredPct NOTIFY viewChanged)
+  Q_PROPERTY(QVariantList filteredActions READ filteredActions NOTIFY viewChanged)
   Q_PROPERTY(QObject* handListModel READ handListModel CONSTANT)
   Q_PROPERTY(QStringList libraryFormats READ libraryFormats NOTIFY libraryChanged)
   Q_PROPERTY(QString selectedFormat READ selectedFormat WRITE setSelectedFormat NOTIFY libraryChanged)
@@ -116,6 +119,9 @@ class PreflopAnalyzerModel : public QObject {
   QString activePlayer() const { return active_player_; }
   double activeReachPct() const { return active_reach_pct_; }
   int filteredHandCount() const { return filtered_hand_count_; }
+  double filteredCombos() const { return filtered_combos_; }
+  double filteredPct() const { return filtered_pct_; }
+  QVariantList filteredActions() const { return filtered_actions_; }
   QObject* handListModel() { return &hand_list_; }
   QStringList libraryFormats() const { return library_formats_; }
   QString selectedFormat() const { return selected_format_; }
@@ -152,6 +158,7 @@ class PreflopAnalyzerModel : public QObject {
     QString rank_key;   // e.g. "AAKK" for fast substring search
     QString suit_tag;   // "ds", "ss", "3s", "r"
     QStringList cards;  // {"As", "Ah", "Ks", "Kh"}
+    std::array<solver::Card, 4> raw_cards{};
     int suit_bucket = 0;  // 1=ds, 2=ss, 3=3s/mono, 4=r
     int cat_bucket = 0;   // 1..10
     int mult = 0;
@@ -233,6 +240,9 @@ class PreflopAnalyzerModel : public QObject {
   QString active_player_;
   double active_reach_pct_ = 100.0;
   int filtered_hand_count_ = 0;
+  double filtered_combos_ = 0.0;
+  double filtered_pct_ = 100.0;
+  QVariantList filtered_actions_;
 
   struct LibrarySim {
     QString format;       // "NLHE Heads-Up" or "PLO4 Heads-Up"

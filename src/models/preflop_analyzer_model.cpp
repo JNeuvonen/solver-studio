@@ -1,4 +1,5 @@
 #include "models/preflop_analyzer_model.hpp"
+#include "models/monker_plo4_filter.hpp"
 
 #include <QDir>
 #include <QFile>
@@ -349,6 +350,7 @@ void PreflopAnalyzerModel::ensureIsoBuilt() {
     m.hand_text = full_str;
     m.rank_key = rk_str;
     m.cards = card_list;
+    m.raw_cards = {cs[0], cs[1], cs[2], cs[3]};
     m.mult = iso_.canon_mult[static_cast<size_t>(c)];
     m.rank_score = (r[0] << 12) | (r[1] << 8) | (r[2] << 4) | r[3];
 
@@ -1402,10 +1404,12 @@ void PreflopAnalyzerModel::rebuildView() {
     category_rows_.push_back(cm);
   }
 
-  // 3. Build filtered & sorted hand rows for the virtualized ListView.
-  const QString q = search_query_.trimmed();
-  const QString q_up = q.toUpper();
-  const QString q_lo = q.toLower();
+  // 3. Build filtered & sorted hand rows for the virtualized ListView using full Monker PLO4 syntax.
+  MonkerPlo4Filter monker_filter;
+  monker_filter.compile(search_query_, /*isPreflop=*/true);
+
+  std::vector<double> filt_act(static_cast<size_t>(na), 0.0);
+  double filt_w = 0.0;
 
   std::vector<PreflopHandListModel::Row> rows;
   rows.reserve(4096);
@@ -1416,12 +1420,10 @@ void PreflopAnalyzerModel::rebuildView() {
     double hr = static_cast<double>(hero_reach[static_cast<size_t>(c)]);
     if (hr < 1e-4 && selected_node_ > 0) continue;  // Hide unreachable 0-weight combos in deep nodes
 
-    if (!q.isEmpty()) {
-      bool match = m.rank_key.contains(q_up) || m.hand_text.contains(q, Qt::CaseInsensitive) ||
-                   m.suit_tag == q_lo ||
-                   (m.rank_key + m.suit_tag).contains(q, Qt::CaseInsensitive);
-      if (!match) continue;
-    }
+    if (!monker_filter.empty() && !monker_filter.matches(m.raw_cards)) continue;
+
+    const double w = hr * m.mult;
+    filt_w += w;
 
     PreflopHandListModel::Row row;
     row.canon_id = static_cast<uint16_t>(c);
@@ -1430,14 +1432,26 @@ void PreflopAnalyzerModel::rebuildView() {
     row.category = kCatNames[static_cast<size_t>(m.cat_bucket)];
     row.cards = m.cards;
     row.mult = m.mult;
-    row.reach_combos = hr * m.mult;
+    row.reach_combos = w;
     row.reach_pct = 100.0 * hr;
     row.probs.resize(static_cast<size_t>(na));
     for (int a = 0; a < na; ++a) {
-      row.probs[static_cast<size_t>(a)] =
-          100.0 * static_cast<double>(strat[static_cast<size_t>(off + a) * C + c]);
+      const double p = static_cast<double>(strat[static_cast<size_t>(off + a) * C + c]);
+      row.probs[static_cast<size_t>(a)] = 100.0 * p;
+      filt_act[static_cast<size_t>(a)] += w * p;
     }
     rows.push_back(std::move(row));
+  }
+
+  filtered_combos_ = filt_w;
+  filtered_pct_ = (tot_reach_combos > 1e-9) ? (100.0 * filt_w / tot_reach_combos) : 0.0;
+  filtered_actions_.clear();
+  for (int a = 0; a < na; ++a) {
+    QVariantMap fa;
+    fa["label"] = act_labels[a];
+    fa["color"] = act_colors[a];
+    fa["pct"] = (filt_w > 1e-9) ? (100.0 * filt_act[static_cast<size_t>(a)] / filt_w) : 0.0;
+    filtered_actions_.push_back(fa);
   }
 
   const int agg_idx = na - 1;               // Highest aggression action (Raise / 3B / 4B / AllIn)
