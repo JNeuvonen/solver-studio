@@ -12,6 +12,9 @@
 #include "core/solver_worker.hpp"
 #include "models/combo_table_model.hpp"
 #include "models/hand_history_model.hpp"
+#include "models/preflop_analyzer_model.hpp"
+#include "models/plo4_explorer_model.hpp"
+#include "models/trainer_model.hpp"
 #include "models/range_editor.hpp"
 #include "models/range_presets.hpp"
 
@@ -108,6 +111,9 @@ class StudioController : public QObject {
   Q_PROPERTY(QVariantList whyNeighbors READ whyNeighbors NOTIFY selectedComboChanged)
   Q_PROPERTY(QObject* comboTableModel READ comboTableModel CONSTANT)
   Q_PROPERTY(QObject* handHistoryModel READ handHistoryModel CONSTANT)
+  Q_PROPERTY(QObject* preflopAnalyzer READ preflopAnalyzer CONSTANT)
+  Q_PROPERTY(QObject* plo4Explorer READ plo4Explorer CONSTANT)
+  Q_PROPERTY(QObject* trainer READ trainer CONSTANT)
   Q_PROPERTY(QObject* rangeEditor READ rangeEditor CONSTANT)
   Q_PROPERTY(QObject* oopPreviewEditor READ oopPreviewEditor CONSTANT)
   Q_PROPERTY(QObject* ipPreviewEditor READ ipPreviewEditor CONSTANT)
@@ -116,6 +122,8 @@ class StudioController : public QObject {
   Q_PROPERTY(QVariantList oopPloStats READ oopPloStats NOTIFY estimateChanged)
   Q_PROPERTY(QVariantList ipPloStats READ ipPloStats NOTIFY estimateChanged)
   Q_PROPERTY(int navSection READ navSection WRITE setNavSection NOTIFY navSectionChanged)
+  Q_PROPERTY(int explorerGame READ explorerGame WRITE setExplorerGame NOTIFY explorerContextChanged)
+  Q_PROPERTY(bool explorerCanReturn READ explorerCanReturn NOTIFY explorerContextChanged)
 
  public:
   explicit StudioController(QObject* parent = nullptr);
@@ -232,6 +240,20 @@ class StudioController : public QObject {
   QVariantList whyNeighbors() const { return why_neighbors_; }
   QObject* comboTableModel() { return &combo_table_model_; }
   QObject* handHistoryModel() { return &hand_history_model_; }
+  QObject* preflopAnalyzer() { return &preflop_analyzer_; }
+  QObject* plo4Explorer() { return &plo4_explorer_; }
+  QObject* trainer() { return &trainer_; }
+  Q_INVOKABLE void openTrainer(int pot_type = -1, int mode = -1) {
+    if (mode >= 0) trainer_.setTrainerMode(mode);
+    if (pot_type >= 0) trainer_.setPotType(pot_type);
+    setNavSection(3);
+    trainer_.startNewHand();
+  }
+  Q_INVOKABLE bool openPreflopPath(const QString& path) {
+    const bool ok = preflop_analyzer_.loadCheckpoint(path);
+    setNavSection(1);
+    return ok;
+  }
   QObject* rangeEditor() { return &range_editor_; }
   QObject* oopPreviewEditor() { return &oop_preview_editor_; }
   QObject* ipPreviewEditor() { return &ip_preview_editor_; }
@@ -282,6 +304,11 @@ class StudioController : public QObject {
   Q_INVOKABLE void toggleBlockerFlag(int flagBit);
   Q_INVOKABLE void clearFilters();
   Q_INVOKABLE void selectCombo(int sortedIdx);
+  int explorerGame() const noexcept { return explorer_game_; }
+  void setExplorerGame(int g);
+  bool explorerCanReturn() const noexcept { return explorer_can_return_; }
+  Q_INVOKABLE void openUnifiedExplorer(int game, bool fromTrainer = false);
+  Q_INVOKABLE void returnFromExplorer();
 
  signals:
   void treeCreatedChanged();
@@ -297,6 +324,7 @@ class StudioController : public QObject {
   void rangeDialogRequested();
   void presetsChanged();
   void navSectionChanged();
+  void explorerContextChanged();
   void dispatchSolve(const studio::SolveRequest& req);
 
  private slots:
@@ -314,6 +342,9 @@ class StudioController : public QObject {
   SolverWorker* worker_ = nullptr;
   ComboTableModel combo_table_model_;
   HandHistoryModel hand_history_model_;
+  PreflopAnalyzerModel preflop_analyzer_;
+  Plo4ExplorerModel plo4_explorer_;
+  TrainerModel trainer_;
   RangeEditor range_editor_;
   RangeEditor oop_preview_editor_;
   RangeEditor ip_preview_editor_;
@@ -382,6 +413,8 @@ class StudioController : public QObject {
   QVariantMap hovered_cell_info_;
   QVariantMap selected_combo_detail_;
   QVariantList why_neighbors_;
+  int explorer_game_ = 0;         // 0=NLHE, 1=PLO4
+  bool explorer_can_return_ = false;
 };
 
 }  // namespace studio

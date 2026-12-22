@@ -60,7 +60,10 @@ ApplicationWindow {
                 Repeater {
                     model: [
                         { label: "Solver", glyph: "◈" },
-                        { label: "Hands", glyph: "▤" }
+                        { label: "Preflop", glyph: "❖" },
+                        { label: "Hands", glyph: "▤" },
+                        { label: "Train", glyph: "▶" },
+                        { label: "Explore", glyph: "⊞" }
                     ]
                     Item {
                         Layout.fillWidth: true
@@ -174,7 +177,13 @@ ApplicationWindow {
                                   ? (studio.treeCreated
                                      ? (studio.isPlo4 ? "Pot-Limit Omaha" : "No-Limit Hold'em")
                                      : "New Solver Tree")
-                                  : ["Solver", "Hand Histories"][studio.navSection]
+                                  : ["Solver",
+                                     studio.preflopAnalyzer.isNlhe
+                                         ? "Preflop Analyzer · HU NLHE 100bb"
+                                         : "Preflop Analyzer · HU PLO4 100bb",
+                                     "Hand Histories",
+                                     "GTO Trainer · HU NLHE / PLO4",
+                                     "Tree & Range Explorer · NLHE & PLO4"][studio.navSection]
                             color: Theme.textPrimary
                             font.family: Theme.fontSans
                             font.pixelSize: 15
@@ -306,11 +315,32 @@ ApplicationWindow {
                     }
                 }
 
-                // SECTION 1: HISTORICAL HANDS & REPLAYER
-                HandsView {
+                // SECTION 1: PREFLOP ANALYZER
+                PreflopView {
                     anchors.fill: parent
                     anchors.margins: 20
                     visible: studio.navSection === 1
+                }
+
+                // SECTION 2: HISTORICAL HANDS & REPLAYER
+                HandsView {
+                    anchors.fill: parent
+                    anchors.margins: 20
+                    visible: studio.navSection === 2
+                }
+
+                // SECTION 3: HU GTO TRAINER
+                TrainerView {
+                    anchors.fill: parent
+                    anchors.margins: 20
+                    visible: studio.navSection === 3
+                }
+
+                // SECTION 4: UNIFIED TREE & RANGE EXPLORER (NLHE 100/200bb + PLO4)
+                UnifiedExplorerView {
+                    anchors.fill: parent
+                    anchors.margins: 16
+                    visible: studio.navSection === 4
                 }
             }
         }

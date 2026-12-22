@@ -253,7 +253,37 @@ void StudioController::setNavSection(int s) {
   s = std::clamp(s, 0, 4);
   if (nav_section_ == s) return;
   nav_section_ = s;
+  if (s != 4 && explorer_can_return_) {
+    explorer_can_return_ = false;
+    emit explorerContextChanged();
+  }
   emit navSectionChanged();
+}
+
+void StudioController::setExplorerGame(int g) {
+  g = std::clamp(g, 0, 1);
+  if (explorer_game_ == g) return;
+  explorer_game_ = g;
+  emit explorerContextChanged();
+}
+
+void StudioController::openUnifiedExplorer(int game, bool fromTrainer) {
+  explorer_game_ = std::clamp(game, 0, 1);
+  explorer_can_return_ = fromTrainer;
+  emit explorerContextChanged();
+  if (nav_section_ != 4) {
+    nav_section_ = 4;
+    emit navSectionChanged();
+  }
+}
+
+void StudioController::returnFromExplorer() {
+  explorer_can_return_ = false;
+  emit explorerContextChanged();
+  if (nav_section_ != 3) {
+    nav_section_ = 3;
+    emit navSectionChanged();
+  }
 }
 
 bool StudioController::hasBetChip(int street, bool isIp, int pct) const {

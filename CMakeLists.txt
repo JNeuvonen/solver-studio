@@ -10,6 +10,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Quick QuickControls2)
 find_package(CUDAToolkit REQUIRED)
+find_package(SQLite3 REQUIRED)
 
 set(SOLVER_ENGINE_DIR "/home/jneuv/code/solver-engine" CACHE PATH "Path to solver-engine repository")
 set(SOLVER_ENGINE_BUILD_DIR "${SOLVER_ENGINE_DIR}/build" CACHE PATH "Path to solver-engine build directory")
@@ -25,6 +26,8 @@ target_link_libraries(solver_engine_prebuilt INTERFACE CUDA::cudart)
 qt_add_executable(solver_studio
   src/main.cpp
   src/core/solve_snapshot.hpp
+  src/core/poker_history_db.hpp
+  src/core/poker_history_db.cpp
   src/core/solver_worker.hpp
   src/core/solver_worker.cpp
   src/analytics/hand_history.hpp
@@ -33,6 +36,12 @@ qt_add_executable(solver_studio
   src/models/combo_table_model.cpp
   src/models/hand_history_model.hpp
   src/models/hand_history_model.cpp
+  src/models/preflop_analyzer_model.hpp
+  src/models/preflop_analyzer_model.cpp
+  src/models/plo4_explorer_model.hpp
+  src/models/plo4_explorer_model.cpp
+  src/models/trainer_model.hpp
+  src/models/trainer_model.cpp
   src/models/range_editor.hpp
   src/models/range_editor.cpp
   src/models/range_presets.hpp
@@ -59,7 +68,11 @@ qt_add_qml_module(solver_studio
     qml/views/GameLauncherView.qml
     qml/views/TreeSetupView.qml
     qml/views/BrowserView.qml
+    qml/views/PreflopView.qml
+    qml/views/Plo4ExplorerView.qml
+    qml/views/UnifiedExplorerView.qml
     qml/views/HandsView.qml
+    qml/views/TrainerView.qml
 )
 
 target_include_directories(solver_studio PRIVATE src src/scenegraph)
@@ -68,6 +81,8 @@ target_link_libraries(solver_studio PRIVATE
   Qt6::Gui
   Qt6::Quick
   Qt6::QuickControls2
+  SQLite::SQLite3
+  zstd
   solver_engine_prebuilt
 )
 
@@ -79,6 +94,8 @@ find_package(Qt6 6.4 REQUIRED COMPONENTS Test)
 add_executable(test_studio
   tests/test_studio.cpp
   src/core/solve_snapshot.hpp
+  src/core/poker_history_db.hpp
+  src/core/poker_history_db.cpp
   src/core/solver_worker.hpp
   src/core/solver_worker.cpp
   src/analytics/hand_history.hpp
@@ -87,6 +104,12 @@ add_executable(test_studio
   src/models/combo_table_model.cpp
   src/models/hand_history_model.hpp
   src/models/hand_history_model.cpp
+  src/models/preflop_analyzer_model.hpp
+  src/models/preflop_analyzer_model.cpp
+  src/models/plo4_explorer_model.hpp
+  src/models/plo4_explorer_model.cpp
+  src/models/trainer_model.hpp
+  src/models/trainer_model.cpp
   src/models/range_editor.hpp
   src/models/range_editor.cpp
   src/models/range_presets.hpp
@@ -95,6 +118,6 @@ add_executable(test_studio
   src/models/studio_controller.cpp
 )
 target_include_directories(test_studio PRIVATE src)
-target_link_libraries(test_studio PRIVATE Qt6::Core Qt6::Gui Qt6::Test solver_engine_prebuilt)
+target_link_libraries(test_studio PRIVATE Qt6::Core Qt6::Gui Qt6::Test SQLite::SQLite3 zstd solver_engine_prebuilt)
 target_compile_options(test_studio PRIVATE -O3 -march=native -Wall -Wextra -Wpedantic)
 add_test(NAME test_studio COMMAND test_studio)

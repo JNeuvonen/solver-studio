@@ -1,0 +1,2293 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import SolverStudio
+
+Item {
+    id: root
+    focus: true
+
+    property var tr: studio.trainer
+    property var plo4Ex: studio.plo4Explorer
+    property var st: tr.explorerState
+    property bool isPlo4: studio.explorerGame === 1
+    property bool isCompare: !isPlo4 && Boolean(st.compareMode)
+    property var activePanel: isCompare ? (st.right || ({})) : (st.primary || ({}))
+    property int curPt: Number(st.potType !== undefined ? st.potType : 0)
+    property int curStreet: Number(st.street !== undefined ? st.street : 0)
+    property int nlheStack: (curPt === 4 || curPt === 9 || curPt === 10) ? 200 : 100
+    // Spot: 0=Preflop, 1=SRP, 2=3BP, 3=4BP
+    property int nlheSpot: curStreet < 0 ? 0
+                         : (curPt === 1 || curPt === 9) ? 1
+                         : (curPt === 0 || curPt === 4) ? 2 : 3
+    property int selectedCellIdx: -1   // Locked cell (-1 = unlocked, hover updates freely!)
+    property int hoveredCellIdx: -1
+    property bool deltaMode: false     // Compare Δ Heatmap mode ([D])
+    property string rangeSearchText: ""
+    property bool rangeFilterActive: rangeSearchText.trim().length > 0
+    property var searchMask: computeSearchMask(rangeSearchText, st.boardList || [])
+    property var filtPrimary: computeFilteredPanel(activePanel, searchMask, rangeFilterActive)
+    property var filtLeft: computeFilteredPanel(st.left, searchMask, rangeFilterActive)
+    property var filtRight: computeFilteredPanel(st.right, searchMask, rangeFilterActive)
+
+    function rankVal(ch) {
+        var idx = "23456789TJQKA".indexOf(String(ch || "").toUpperCase())
+        return idx >= 0 ? idx + 2 : -1
+    }
+
+    function parseBoardInfo(boardList) {
+        var ranks = [], suits = [], cards = {}
+        var suitCnt = { s: 0, h: 0, d: 0, c: 0 }
+        var rankCnt = {}
+        for (var i = 0; i < boardList.length; ++i) {
+            var b = String(boardList[i] || "")
+            if (b.length < 2) continue
+            var r = rankVal(b.charAt(0))
+            var s = b.charAt(1).toLowerCase()
+            ranks.push(r); suits.push(s); cards[b.charAt(0).toUpperCase() + s] = true
+            suitCnt[s] = (suitCnt[s] || 0) + 1
+            rankCnt[r] = (rankCnt[r] || 0) + 1
+        }
+        var uniqRanks = []
+        for (var rk in rankCnt) uniqRanks.push(Number(rk))
+        uniqRanks.sort(function(a, b) { return b - a })
+        return { ranks: ranks, suits: suits, cards: cards, suitCnt: suitCnt, rankCnt: rankCnt, uniqRanks: uniqRanks }
+    }
+
+    function hasStraightOf5(rankSet) {
+        var bits = 0
+        for (var r in rankSet) {
+            var rv = Number(r)
+            bits |= (1 << rv)
+            if (rv === 14) bits |= (1 << 1) // Wheel Ace
+        }
+        for (var low = 1; low <= 10; ++low) {
+            var m = 0x1F << low
+            if ((bits & m) === m) return true
+        }
+        return false
+    }
+
+    function straightDrawType(r0, r1, bRanks) {
+        var base = {}
+        base[r0] = true; base[r1] = true
+        for (var i = 0; i < bRanks.length; ++i) base[bRanks[i]] = true
+        if (hasStraightOf5(base)) return 0 // already straight
+        var outs = 0
+        for (var add = 2; add <= 14; ++add) {
+            if (base[add]) continue
+            var test = {}
+            for (var k in base) test[k] = true
+            test[add] = true
+            if (hasStraightOf5(test)) outs++
+        }
+        if (outs >= 2) return 2 // OESD / double-gutter
+        if (outs === 1) return 1 // Gutshot
+        return 0
+    }
+
+    function evalComboTag(c0, c1, tag, bInfo) {
+        var r0 = rankVal(c0.charAt(0)), s0 = c0.charAt(1).toLowerCase()
+        var r1 = rankVal(c1.charAt(0)), s1 = c1.charAt(1).toLowerCase()
+        var hi = Math.max(r0, r1), lo = Math.min(r0, r1)
+        var isPair = (r0 === r1)
+        var isSuited = (!isPair && s0 === s1)
+
+        // Exact card blocker like As, Kh, 9d
+        if (tag.length === 2 && rankVal(tag.charAt(0)) > 0 && "shdc".indexOf(tag.charAt(1).toLowerCase()) >= 0) {
+            var tc = tag.charAt(0).toUpperCase() + tag.charAt(1).toLowerCase()
+            return (c0.charAt(0).toUpperCase() + s0 === tc) || (c1.charAt(0).toUpperCase() + s1 === tc)
+        }
+        // Exact 4-char combo: interleaved "Qh9h" OR grouped "Q9hh" / "J9sd"
+        if (tag.length === 4) {
+            var ch0 = tag.charAt(0), ch1 = tag.charAt(1), ch2 = tag.charAt(2), ch3 = tag.charAt(3)
+            var a0 = c0.charAt(0).toUpperCase() + s0, a1 = c1.charAt(0).toUpperCase() + s1
+            if (rankVal(ch0) > 0 && "shdc".indexOf(ch1.toLowerCase()) >= 0 &&
+                rankVal(ch2) > 0 && "shdc".indexOf(ch3.toLowerCase()) >= 0) {
+                var k1 = ch0.toUpperCase() + ch1.toLowerCase()
+                var k2 = ch2.toUpperCase() + ch3.toLowerCase()
+                return (a0 === k1 && a1 === k2) || (a0 === k2 && a1 === k1)
+            }
+            if (rankVal(ch0) > 0 && rankVal(ch1) > 0 &&
+                "shdc".indexOf(ch2.toLowerCase()) >= 0 && "shdc".indexOf(ch3.toLowerCase()) >= 0) {
+                var g1 = ch0.toUpperCase() + ch2.toLowerCase()
+                var g2 = ch1.toUpperCase() + ch3.toLowerCase()
+                return (a0 === g1 && a1 === g2) || (a0 === g2 && a1 === g1)
+            }
+        }
+
+        var t = tag.toLowerCase()
+        if (t === "*" || t === "**") return true
+        // Single suit char: "s", "h", "d", "c" -> contains a card of that suit
+        if (t.length === 1 && "shdc".indexOf(t) >= 0) {
+            return s0 === t || s1 === t
+        }
+        // Two suit chars: "hh", "ss", "dd", "cc", "sh", "hd" -> exact suit pair
+        if (t.length === 2 && "shdc".indexOf(t.charAt(0)) >= 0 && "shdc".indexOf(t.charAt(1)) >= 0) {
+            var u0 = t.charAt(0), u1 = t.charAt(1)
+            return (s0 === u0 && s1 === u1) || (s0 === u1 && s1 === u0)
+        }
+        // Single rank Monker shorthand: "t" / "T" / "a" / "9" -> any hand containing that rank
+        if (t.length === 1 && rankVal(t.charAt(0)) > 0) {
+            var r1Only = rankVal(t.charAt(0))
+            return r0 === r1Only || r1 === r1Only
+        }
+        // Monker $ syntax & standard aliases
+        if (t === ":s" || t === "$s" || t === "suited") return isSuited
+        if (t === ":o" || t === "$o" || t === "offsuit") return !isPair && !isSuited
+        if (t === "pp" || t === "pairs" || t === ":pp" || t === "$p" || t === ":pair" && false) return isPair
+        if (t === "bw" || t === "broadway" || t === ":bw" || t === "$b") return hi >= 10 && lo >= 10
+        if (t === "sc" || t === ":sc" || t === "$c") return isSuited && (hi - lo === 1)
+        if (t === ":spade" || t === ":spades") return s0 === "s" || s1 === "s"
+        if (t === ":heart" || t === ":hearts") return s0 === "h" || s1 === "h"
+        if (t === ":diamond" || t === ":diamonds") return s0 === "d" || s1 === "d"
+        if (t === ":club" || t === ":clubs") return s0 === "c" || s1 === "c"
+
+        // Monker wildcard + rank shorthand: 9x, 9xs, 9xo, T*, *T, T*s, T*o, T$s, T$o
+        if (t.length >= 2 && t.length <= 3 && (t.charAt(1) === "x" || t.charAt(1) === "*") && rankVal(t.charAt(0)) > 0) {
+            var rr = rankVal(t.charAt(0))
+            if (r0 !== rr && r1 !== rr) return false
+            if (t.length === 3 && t.charAt(2) === "s") return isSuited
+            if (t.length === 3 && t.charAt(2) === "o") return !isPair && !isSuited
+            return true
+        }
+        if (t.length === 2 && (t.charAt(0) === "x" || t.charAt(0) === "*") && rankVal(t.charAt(1)) > 0) {
+            var rr2 = rankVal(t.charAt(1))
+            return r0 === rr2 || r1 === rr2
+        }
+        if (t.length === 3 && t.charAt(1) === "$" && rankVal(t.charAt(0)) > 0) {
+            var rr3 = rankVal(t.charAt(0))
+            if (r0 !== rr3 && r1 !== rr3) return false
+            if (t.charAt(2) === "s") return isSuited
+            if (t.charAt(2) === "o") return !isPair && !isSuited
+            return true
+        }
+        // Single-rank plus (e.g. "J+" -> at least one card >= J) or ">=J" / "<=6"
+        if (t.length === 2 && t.charAt(1) === "+" && rankVal(t.charAt(0)) > 0) {
+            return hi >= rankVal(t.charAt(0))
+        }
+        if (t.indexOf(">=") === 0 && t.length === 3 && rankVal(t.charAt(2)) > 0) {
+            return hi >= rankVal(t.charAt(2))
+        }
+        if (t.indexOf("<=") === 0 && t.length === 3 && rankVal(t.charAt(2)) > 0) {
+            return hi <= rankVal(t.charAt(2))
+        }
+
+        // Pocket pair range: JJ+ or TT-77
+        if (t.length === 3 && t.charAt(2) === "+" && t.charAt(0) === t.charAt(1) && rankVal(t.charAt(0)) > 0) {
+            return isPair && hi >= rankVal(t.charAt(0))
+        }
+        if (t.length === 5 && t.charAt(2) === "-" && t.charAt(0) === t.charAt(1) && t.charAt(3) === t.charAt(4)) {
+            var pa = rankVal(t.charAt(0)), pb = rankVal(t.charAt(3))
+            return isPair && hi >= Math.min(pa, pb) && hi <= Math.max(pa, pb)
+        }
+        // Non-pair plus/range: ATs+, ATo+, AT+, K9s-K5s
+        if (t.length >= 3 && t.charAt(t.length - 1) === "+" && rankVal(t.charAt(0)) > 0 && rankVal(t.charAt(1)) > 0) {
+            var rA = rankVal(t.charAt(0)), rB = rankVal(t.charAt(1))
+            var suf = t.length === 4 ? t.charAt(2) : ""
+            if (suf === "s" && !isSuited) return false
+            if (suf === "o" && (isPair || isSuited)) return false
+            return !isPair && hi === Math.max(rA, rB) && lo >= Math.min(rA, rB)
+        }
+        if (t.indexOf("-") > 0) {
+            var hp = t.split("-")
+            if (hp.length === 2 && hp[0].length >= 2 && hp[1].length >= 2 &&
+                hp[0].charAt(0) === hp[1].charAt(0) && rankVal(hp[0].charAt(0)) > 0) {
+                var rTop = rankVal(hp[0].charAt(0))
+                var kLo = rankVal(hp[1].charAt(1)), kHi = rankVal(hp[0].charAt(1))
+                var suf2 = hp[0].length === 3 ? hp[0].charAt(2) : ""
+                if (suf2 === "s" && !isSuited) return false
+                if (suf2 === "o" && (isPair || isSuited)) return false
+                return !isPair && hi === rTop && lo >= Math.min(kLo, kHi) && lo <= Math.max(kLo, kHi)
+            }
+        }
+        // Exact class: AK, AKs, AKo, 99
+        if ((t.length === 2 || t.length === 3) && rankVal(t.charAt(0)) > 0 && rankVal(t.charAt(1)) > 0) {
+            var e0 = rankVal(t.charAt(0)), e1 = rankVal(t.charAt(1))
+            if (hi !== Math.max(e0, e1) || lo !== Math.min(e0, e1)) return false
+            if (t.length === 3) {
+                if (t.charAt(2) === "s") return isSuited
+                if (t.charAt(2) === "o") return !isPair && !isSuited
+            }
+            return true
+        }
+
+        // Board-aware made hands & draws (require board)
+        if (!bInfo || bInfo.ranks.length < 3) return false
+        var rc = {}
+        for (var rk in bInfo.rankCnt) rc[rk] = bInfo.rankCnt[rk]
+        rc[r0] = (rc[r0] || 0) + 1
+        rc[r1] = (rc[r1] || 0) + 1
+        var sc = { s: bInfo.suitCnt.s || 0, h: bInfo.suitCnt.h || 0, d: bInfo.suitCnt.d || 0, c: bInfo.suitCnt.c || 0 }
+        sc[s0]++; sc[s1]++
+
+        var hasQuads = false, tripsCnt = 0, pairCnt = 0
+        for (var k in rc) {
+            if (rc[k] >= 4) hasQuads = true
+            else if (rc[k] === 3) tripsCnt++
+            else if (rc[k] === 2) pairCnt++
+        }
+        var isFlush = (sc.s >= 5 || sc.h >= 5 || sc.d >= 5 || sc.c >= 5)
+        var isFh = (tripsCnt >= 2 || (tripsCnt >= 1 && pairCnt >= 1))
+        var isStraight = hasStraightOf5(rc)
+        var isSet = isPair && (bInfo.rankCnt[r0] || 0) >= 1
+        var isTrips = !isPair && ((bInfo.rankCnt[r0] || 0) >= 2 || (bInfo.rankCnt[r1] || 0) >= 2)
+        var hit0 = (bInfo.rankCnt[r0] || 0) >= 1
+        var hit1 = !isPair && (bInfo.rankCnt[r1] || 0) >= 1
+        var is2p = (hit0 && hit1) || (pairCnt >= 2 && (isPair || hit0 || hit1))
+        var topBoard = bInfo.uniqRanks[0] || 0
+        var midBoard = bInfo.uniqRanks.length >= 2 ? bInfo.uniqRanks[1] : 0
+        var isOp = isPair && r0 > topBoard
+        var isTp = !isPair && (r0 === topBoard || r1 === topBoard) && !isTrips && !is2p && !isFh && !hasQuads
+        var isMp = (!isPair && midBoard > 0 && (r0 === midBoard || r1 === midBoard) && !isTp && !isTrips && !is2p) ||
+                   (isPair && r0 < topBoard && r0 > midBoard)
+        var isBp = (!isPair && (hit0 || hit1) && !isTp && !isMp && !isTrips && !is2p) ||
+                   (isPair && r0 < topBoard && !isMp && !isSet)
+        var anyMadePair = isOp || isTp || isMp || isBp || is2p || isTrips || isSet || isStraight || isFlush || isFh || hasQuads
+
+        // Draws
+        var isFd = !isFlush && ((s0 === s1 && (bInfo.suitCnt[s0] || 0) === 2) ||
+                                (s0 !== s1 && ((bInfo.suitCnt[s0] || 0) === 3 || (bInfo.suitCnt[s1] || 0) === 3)))
+        var fdSuit = ""
+        if (isFd) {
+            if (s0 === s1 && (bInfo.suitCnt[s0] || 0) === 2) fdSuit = s0
+            else if ((bInfo.suitCnt[s0] || 0) === 3) fdSuit = s0
+            else fdSuit = s1
+        }
+        var isNfd = isFd && ((s0 === fdSuit && r0 === 14) || (s1 === fdSuit && r1 === 14))
+        var isBdfd = (bInfo.ranks.length === 3) && !isFd && !isFlush &&
+                     ((s0 === s1 && (bInfo.suitCnt[s0] || 0) === 1) ||
+                      (s0 !== s1 && ((bInfo.suitCnt[s0] || 0) === 2 || (bInfo.suitCnt[s1] || 0) === 2)))
+        var sd = straightDrawType(r0, r1, bInfo.ranks)
+
+        if (t === ":quads") return hasQuads
+        if (t === ":fh") return isFh
+        if (t === ":flush") return isFlush
+        if (t === ":straight") return isStraight
+        if (t === ":set") return isSet
+        if (t === ":trips") return isTrips || isSet
+        if (t === ":2p") return is2p
+        if (t === ":op") return isOp
+        if (t === ":tp") return isTp
+        if (t === ":mp") return isMp
+        if (t === ":bp") return isBp
+        if (t === ":pair") return anyMadePair
+        if (t === ":fd") return isFd
+        if (t === ":nfd") return isNfd
+        if (t === ":bdfd") return isBdfd
+        if (t === ":oesd") return sd === 2
+        if (t === ":gs") return sd === 1
+        if (t === ":sd") return sd >= 1
+        if (t === ":draw") return isFd || sd >= 1
+        if (t === ":air") return !anyMadePair && !isFd && sd === 0
+        return false
+    }
+
+    function comboMatchesQuery(c0, c1, queryStr, bInfo) {
+        var q = String(queryStr || "").trim()
+        if (q.length === 0) return true
+        var orParts = q.split(/[,|]+/)
+        for (var oi = 0; oi < orParts.length; ++oi) {
+            var clause = orParts[oi].trim()
+            if (clause.length === 0) continue
+            var andTerms = clause.split(/[&\s]+/)
+            var allOk = true
+            for (var ai = 0; ai < andTerms.length; ++ai) {
+                var term = andTerms[ai].trim()
+                if (term.length === 0) continue
+                var neg = false
+                if (term.charAt(0) === "!") { neg = true; term = term.substring(1) }
+                if (term.length === 0) continue
+                var hit = evalComboTag(c0, c1, term, bInfo)
+                if (neg ? hit : !hit) { allOk = false; break }
+            }
+            if (allOk) return true
+        }
+        return false
+    }
+
+    function computeSearchMask(queryStr, boardList) {
+        var mask = []
+        var q = String(queryStr || "").trim()
+        if (q.length === 0) {
+            for (var k = 0; k < 169; ++k) mask.push(true)
+            return mask
+        }
+        var bInfo = parseBoardInfo(boardList || [])
+        var ranks = "AKQJT98765432"
+        var suits = ["s", "h", "d", "c"]
+        for (var r = 0; r < 13; ++r) {
+            for (var c = 0; c < 13; ++c) {
+                var matched = false
+                if (r === c) {
+                    var ch = ranks.charAt(r)
+                    for (var s0 = 0; s0 < 4 && !matched; ++s0) {
+                        var k0 = ch + suits[s0]
+                        if (bInfo.cards[k0]) continue
+                        for (var s1 = s0 + 1; s1 < 4 && !matched; ++s1) {
+                            var k1 = ch + suits[s1]
+                            if (bInfo.cards[k1]) continue
+                            if (comboMatchesQuery(k0, k1, q, bInfo)) matched = true
+                        }
+                    }
+                } else if (r < c) {
+                    var hi = ranks.charAt(r), lo = ranks.charAt(c)
+                    for (var s = 0; s < 4 && !matched; ++s) {
+                        var a0 = hi + suits[s], a1 = lo + suits[s]
+                        if (bInfo.cards[a0] || bInfo.cards[a1]) continue
+                        if (comboMatchesQuery(a0, a1, q, bInfo)) matched = true
+                    }
+                } else {
+                    var hi2 = ranks.charAt(c), lo2 = ranks.charAt(r)
+                    for (var sa = 0; sa < 4 && !matched; ++sa) {
+                        var b0 = hi2 + suits[sa]
+                        if (bInfo.cards[b0]) continue
+                        for (var sb = 0; sb < 4 && !matched; ++sb) {
+                            if (sa === sb) continue
+                            var b1 = lo2 + suits[sb]
+                            if (bInfo.cards[b1]) continue
+                            if (comboMatchesQuery(b0, b1, q, bInfo)) matched = true
+                        }
+                    }
+                }
+                mask.push(matched)
+            }
+        }
+        return mask
+    }
+
+    function filterComboList(combos, queryStr, boardList) {
+        if (!combos) return []
+        var q = String(queryStr || "").trim()
+        if (q.length === 0) return combos
+        var bInfo = parseBoardInfo(boardList || [])
+        var out = []
+        for (var i = 0; i < combos.length; ++i) {
+            var cs = String(combos[i].combo || "")
+            if (cs.length >= 4 && comboMatchesQuery(cs.substring(0, 2), cs.substring(2, 4), q, bInfo)) {
+                out.push(combos[i])
+            }
+        }
+        return out
+    }
+
+    function computeFilteredPanel(panel, mask, active) {
+        if (!panel || !panel.summary) return { summary: [], totalCombos: 0, aggPct: 0 }
+        if (!active || !panel.cells || !mask || mask.length < 169) {
+            return {
+                summary: panel.summary,
+                totalCombos: Number(panel.totalCombos || 0),
+                aggPct: panelAggPct(panel)
+            }
+        }
+        var na = panel.summary.length
+        var actW = []
+        for (var a = 0; a < na; ++a) actW.push(0.0)
+        var tot = 0.0
+        for (var i = 0; i < 169 && i < panel.cells.length; ++i) {
+            if (!mask[i]) continue
+            var cell = panel.cells[i]
+            var cw = Number(cell.combos || 0)
+            if (cw <= 1e-6 || !cell.probs) continue
+            tot += cw
+            for (var j = 0; j < na && j < cell.probs.length; ++j) {
+                actW[j] += cw * (Number(cell.probs[j] || 0) / 100.0)
+            }
+        }
+        var outSum = []
+        var agg = 0.0
+        for (var k = 0; k < na; ++k) {
+            var pct = tot > 1e-6 ? (100.0 * actW[k] / tot) : 0.0
+            var orig = panel.summary[k]
+            outSum.push({ label: orig.label, color: orig.color, pct: pct, index: orig.index, isTerminal: orig.isTerminal })
+            var lbl = String(orig.label || "").toLowerCase()
+            if (lbl.indexOf("fold") < 0 && lbl.indexOf("check") < 0 && lbl.indexOf("call") < 0) agg += pct
+        }
+        return { summary: outSum, totalCombos: tot, aggPct: agg }
+    }
+
+    function cellAggPct(cell) {
+        if (!cell || !cell.probs || !cell.labels) return 0.0
+        var agg = 0.0
+        for (var i = 0; i < cell.probs.length; ++i) {
+            var lbl = String(cell.labels[i] || "").toLowerCase()
+            if (lbl.indexOf("fold") < 0 && lbl.indexOf("check") < 0 && lbl.indexOf("call") < 0) {
+                agg += Number(cell.probs[i] || 0)
+            }
+        }
+        return agg
+    }
+
+    function panelAggPct(panel) {
+        if (!panel || !panel.summary) return 0.0
+        var agg = 0.0
+        for (var i = 0; i < panel.summary.length; ++i) {
+            var lbl = String(panel.summary[i].label || "").toLowerCase()
+            if (lbl.indexOf("fold") < 0 && lbl.indexOf("check") < 0 && lbl.indexOf("call") < 0) {
+                agg += Number(panel.summary[i].pct || 0)
+            }
+        }
+        return agg
+    }
+
+    function deltaBgColor(delta, hasReach) {
+        if (!hasReach) return "#12151D"
+        var mag = Math.min(1.0, Math.abs(delta) / 60.0)
+        if (Math.abs(delta) < 3.0) return "#1C222D"
+        if (delta > 0) {
+            // R (200bb) more aggressive -> coral/crimson
+            return Qt.rgba(0.86, 0.24, 0.30, 0.22 + 0.68 * mag)
+        }
+        // R (200bb) more passive (checks/calls more) -> emerald/teal
+        return Qt.rgba(0.14, 0.68, 0.48, 0.22 + 0.68 * mag)
+    }
+
+    onStChanged: {
+        if (st && st.heroCell !== undefined && Number(st.heroCell) >= 0) {
+            hoveredCellIdx = Number(st.heroCell)
+        }
+    }
+
+    function cardBadgeSuitColor(cardStr) {
+        if (!cardStr || cardStr.length < 2) return "#181C24"
+        var s = cardStr.charAt(cardStr.length - 1)
+        if (s === 's') return "#181C24"
+        if (s === 'h') return "#DC2626"
+        if (s === 'd') return "#2563EB"
+        if (s === 'c') return "#15803D"
+        return "#181C24"
+    }
+    property bool flopPickerOpen: false
+    property string flopSearchText: ""
+    property int flopTexFilter: 0  // 0=All, 1=Rainbow, 2=TwoTone, 3=Mono, 4=Paired
+    property var flopListCache: tr.getExplorerFlops()
+
+    onCurPtChanged: flopListCache = tr.getExplorerFlops()
+    onFlopPickerOpenChanged: if (flopPickerOpen) flopListCache = tr.getExplorerFlops()
+
+    Keys.onPressed: (event) => {
+        if (flopSearchInput.activeFocus || rangeSearchInput.activeFocus) return
+        if (event.key === Qt.Key_Slash && !isPlo4) {
+            rangeSearchInput.forceActiveFocus()
+            event.accepted = true
+        } else if (event.key === Qt.Key_S && !isPlo4) {
+            tr.swapExplorerStack(nlheStack === 200 ? 100 : 200)
+            event.accepted = true
+        } else if (event.key === Qt.Key_C && !isPlo4 && (curStreet >= 0 || isCompare)) {
+            if (isCompare) {
+                tr.swapExplorerStack(nlheStack)
+            } else {
+                tr.setExplorerComparePair(potTypeFor(100, Math.max(1, nlheSpot)),
+                                          potTypeFor(200, Math.max(1, nlheSpot)))
+            }
+            event.accepted = true
+        } else if (event.key === Qt.Key_D && !isPlo4 && isCompare) {
+            deltaMode = !deltaMode
+            event.accepted = true
+        }
+    }
+
+    Keys.onEscapePressed: {
+        if (rangeSearchInput.activeFocus) {
+            root.forceActiveFocus()
+        } else if (flopPickerOpen) {
+            flopPickerOpen = false
+        } else if (rangeFilterActive) {
+            rangeSearchText = ""
+        } else if (studio.explorerCanReturn) {
+            studio.returnFromExplorer()
+        }
+    }
+
+    function suitColor(cardStr) {
+        if (!cardStr || cardStr.length < 2) return "#E5E7EB"
+        var s = cardStr.charAt(cardStr.length - 1)
+        if (s === 's') return "#94A3B8"
+        if (s === 'h') return "#F87171"
+        if (s === 'd') return "#60A5FA"
+        if (s === 'c') return "#4ADE80"
+        return "#E5E7EB"
+    }
+
+    function suitSymbol(cardStr) {
+        if (!cardStr || cardStr.length < 2) return ""
+        var s = cardStr.charAt(cardStr.length - 1)
+        if (s === 's') return "♠"
+        if (s === 'h') return "♥"
+        if (s === 'd') return "♦"
+        if (s === 'c') return "♣"
+        return s
+    }
+
+    function potTypeFor(stackBb, spotIdx) {
+        if (stackBb === 200) {
+            if (spotIdx === 1) return 9
+            if (spotIdx === 2) return 4
+            if (spotIdx === 3) return 10
+            return 9
+        }
+        if (spotIdx === 1) return 1
+        if (spotIdx === 2) return 0
+        if (spotIdx === 3) return 2
+        return 1
+    }
+
+    function selectNlheContext(stackBb, spotIdx) {
+        selectedCellIdx = -1
+        flopPickerOpen = false
+        if (spotIdx === 0) {
+            tr.openExplorerPreflop(stackBb, 0)
+        } else {
+            tr.setExplorerPotType(potTypeFor(stackBb, spotIdx))
+        }
+    }
+
+    function flopMatchesFilter(boardStr) {
+        if (!boardStr || boardStr.length < 6) return false
+        var q = flopSearchText.trim().toUpperCase().replace(/\s+/g, "")
+        if (q.length > 0) {
+            var ranks = (boardStr.charAt(0) + boardStr.charAt(2) + boardStr.charAt(4)).toUpperCase()
+            var full = boardStr.toUpperCase()
+            if (full.indexOf(q) < 0 && ranks.indexOf(q) < 0) return false
+        }
+        if (flopTexFilter === 0) return true
+        var r0 = boardStr.charAt(0), r1 = boardStr.charAt(2), r2 = boardStr.charAt(4)
+        var s0 = boardStr.charAt(1), s1 = boardStr.charAt(3), s2 = boardStr.charAt(5)
+        var uniqSuits = (s0 === s1 && s1 === s2) ? 1 : (s0 === s1 || s1 === s2 || s0 === s2) ? 2 : 3
+        var paired = (r0 === r1 || r1 === r2 || r0 === r2)
+        if (flopTexFilter === 1) return uniqSuits === 3
+        if (flopTexFilter === 2) return uniqSuits === 2
+        if (flopTexFilter === 3) return uniqSuits === 1
+        if (flopTexFilter === 4) return paired
+        return true
+    }
+
+    Component.onCompleted: {
+        if (!isPlo4 && (!st || !st.primary) && !isCompare) {
+            tr.openExplorer(-1, -1, false)
+        }
+    }
+
+    ColumnLayout {
+        anchors.fill: parent
+        spacing: 10
+
+        // =====================================================================
+        // 1. UNIFIED 2-TIER TAB HEADER:
+        //    Row 1: [← Trainer] | Game Tabs (NLHE | PLO4) | Stack Tabs (100bb | 200bb | Compare)
+        //    Row 2: Spot Tabs (Preflop | SRP | 3BP | 4BP) | Board Picker | Telemetry
+        // =====================================================================
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.preferredHeight: isPlo4 ? 46 : 86
+            radius: 10
+            color: Theme.bgSurface
+            border.color: Theme.borderSubtle
+            border.width: 1
+
+            ColumnLayout {
+                anchors.fill: parent
+                spacing: 0
+
+                // TIER 1: Game & Stack Depth Tabs
+                RowLayout {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 44
+                    Layout.leftMargin: 12
+                    Layout.rightMargin: 12
+                    spacing: 12
+
+                    // Back to Trainer button (when deep-linked from Trainer)
+                    Rectangle {
+                        visible: studio.explorerCanReturn
+                        Layout.preferredHeight: 28
+                        Layout.preferredWidth: backLbl.implicitWidth + 16
+                        radius: 6
+                        color: backMa.containsMouse ? "#1D4ED8" : "#1E3A5F"
+                        border.color: "#3B82F6"
+                        border.width: 1
+                        Text {
+                            id: backLbl
+                            anchors.centerIn: parent
+                            text: "← Trainer [Esc]"
+                            color: "#DBEAFE"
+                            font.pixelSize: 11
+                            font.weight: Font.Bold
+                        }
+                        MouseArea {
+                            id: backMa
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: studio.returnFromExplorer()
+                        }
+                    }
+
+                    // Game Tabs: NLHE | PLO4
+                    Row {
+                        Layout.preferredWidth: implicitWidth
+                        Layout.fillHeight: true
+                        spacing: 2
+                        Repeater {
+                            model: [
+                                { id: 0, lbl: "NLHE" },
+                                { id: 1, lbl: "PLO4" }
+                            ]
+                            Item {
+                                id: gameTab
+                                required property var modelData
+                                height: parent.height
+                                width: gLbl.implicitWidth + 24
+                                property bool active: studio.explorerGame === gameTab.modelData.id
+                                Text {
+                                    id: gLbl
+                                    anchors.centerIn: parent
+                                    text: gameTab.modelData.lbl
+                                    color: gameTab.active ? "#FFFFFF" : Theme.textMuted
+                                    font.pixelSize: 13
+                                    font.weight: gameTab.active ? Font.Bold : Font.Medium
+                                }
+                                Rectangle {
+                                    visible: gameTab.active
+                                    anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
+                                    height: 3; radius: 1
+                                    color: gameTab.modelData.id === 1 ? "#A78BFA" : Theme.accentHover
+                                }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        root.flopPickerOpen = false
+                                        studio.explorerGame = gameTab.modelData.id
+                                        if (gameTab.modelData.id === 0 && (!tr.explorerState || (!tr.explorerState.primary && !tr.explorerState.right))) {
+                                            tr.openExplorer(-1, -1, false)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle { visible: !isPlo4; Layout.preferredWidth: 1; Layout.preferredHeight: 22; color: Theme.borderDefault }
+
+                    // Stack Depth Tabs: 100bb | 200bb | Compare 100 vs 200 (preserves exact board, line & selected hand!)
+                    Row {
+                        visible: !isPlo4
+                        Layout.preferredWidth: implicitWidth
+                        Layout.fillHeight: true
+                        spacing: 4
+                        Repeater {
+                            model: [
+                                { key: "100", lbl: "100bb", stack: 100, cmp: false },
+                                { key: "200", lbl: "200bb", stack: 200, cmp: false },
+                                { key: "cmp", lbl: "Compare 100 vs 200", stack: 0, cmp: true }
+                            ]
+                            Item {
+                                id: stTab
+                                required property var modelData
+                                height: parent.height
+                                width: stTabLbl.implicitWidth + 24
+                                property bool active: stTab.modelData.cmp
+                                                      ? isCompare
+                                                      : (!isCompare && nlheStack === stTab.modelData.stack)
+                                Rectangle {
+                                    anchors.fill: parent
+                                    anchors.topMargin: 6
+                                    anchors.bottomMargin: 6
+                                    radius: 6
+                                    color: stTab.active
+                                           ? (stTab.modelData.cmp ? "#78350F" : "#115E59")
+                                           : (stTabMa.containsMouse ? Theme.bgElevated : "transparent")
+                                    border.color: stTab.active
+                                                  ? (stTab.modelData.cmp ? "#F59E0B" : "#2DD4BF")
+                                                  : "transparent"
+                                    border.width: 1
+                                }
+                                Text {
+                                    id: stTabLbl
+                                    anchors.centerIn: parent
+                                    text: stTab.modelData.lbl
+                                    color: stTab.active ? "#FFFFFF" : Theme.textSecondary
+                                    font.family: Theme.fontMono
+                                    font.pixelSize: 12
+                                    font.weight: stTab.active ? Font.Bold : Font.Medium
+                                }
+                                Rectangle {
+                                    visible: stTab.active
+                                    anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
+                                    height: 3; radius: 1
+                                    color: stTab.modelData.cmp ? "#F59E0B" : "#2DD4BF"
+                                }
+                                MouseArea {
+                                    id: stTabMa
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        root.forceActiveFocus()
+                                        if (stTab.modelData.cmp) {
+                                            var lpt = potTypeFor(100, Math.max(1, nlheSpot))
+                                            var rpt = potTypeFor(200, Math.max(1, nlheSpot))
+                                            tr.setExplorerComparePair(lpt, rpt)
+                                        } else {
+                                            tr.swapExplorerStack(stTab.modelData.stack)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Item { Layout.fillWidth: true }
+
+                    // Hotkey hint (NLHE)
+                    Text {
+                        visible: !isPlo4
+                        text: "[S] Flip 100↔200  ·  [C] Compare"
+                        color: Theme.textMuted
+                        font.family: Theme.fontMono
+                        font.pixelSize: 10
+                    }
+
+                    // PLO4 hint when in PLO4 mode
+                    Text {
+                        visible: isPlo4
+                        text: "PLO4 100bb · Monker 5k Preflop + 150-Flop Postflop + Cached Runouts"
+                        color: Theme.textMuted
+                        font.family: Theme.fontMono
+                        font.pixelSize: 11
+                    }
+                }
+
+                Rectangle { visible: !isPlo4; Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.borderSubtle }
+
+                // TIER 2: Spot Tabs + Board Picker + Live Pot/Eff/SPR (NLHE)
+                RowLayout {
+                    visible: !isPlo4
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 40
+                    Layout.leftMargin: 12
+                    Layout.rightMargin: 12
+                    spacing: 10
+
+                    // Spot Tabs: Preflop | SRP | 3BP | 4BP
+                    Row {
+                        Layout.preferredWidth: implicitWidth
+                        spacing: 4
+                        Repeater {
+                            model: [
+                                { id: 0, lbl: "Preflop" },
+                                { id: 1, lbl: "SRP" },
+                                { id: 2, lbl: "3BP" },
+                                { id: 3, lbl: "4BP" }
+                            ]
+                            Rectangle {
+                                id: spotTab
+                                required property var modelData
+                                height: 26
+                                width: spLbl.implicitWidth + 18
+                                radius: 6
+                                property bool active: !isCompare && nlheSpot === spotTab.modelData.id
+                                color: spotTab.active ? Theme.accent : Theme.bgElevated
+                                border.color: spotTab.active ? Theme.accentHover : Theme.borderSubtle
+                                border.width: 1
+                                Text {
+                                    id: spLbl
+                                    anchors.centerIn: parent
+                                    text: spotTab.modelData.lbl
+                                    color: spotTab.active ? "#FFFFFF" : Theme.textSecondary
+                                    font.pixelSize: 11
+                                    font.weight: spotTab.active ? Font.Bold : Font.Medium
+                                }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: selectNlheContext(nlheStack, spotTab.modelData.id)
+                                }
+                            }
+                        }
+                    }
+
+                    // Flop Picker trigger pill (NLHE postflop)
+                    Rectangle {
+                        visible: curStreet >= 0 || isCompare
+                        Layout.preferredHeight: 28
+                        Layout.preferredWidth: fpRow.implicitWidth + 18
+                        radius: 6
+                        color: flopPickerOpen ? "#1E3A5F" : Theme.bgCanvas
+                        border.color: flopPickerOpen ? "#3B82F6" : Theme.borderDefault
+                        border.width: 1
+                        Row {
+                            id: fpRow
+                            anchors.centerIn: parent
+                            spacing: 6
+                            Text {
+                                text: "Board:"
+                                color: Theme.textMuted
+                                font.pixelSize: 11
+                                anchors.verticalCenter: parent.verticalCenter
+                            }
+                            Row {
+                                spacing: 3
+                                anchors.verticalCenter: parent.verticalCenter
+                                Repeater {
+                                    model: st.boardList || []
+                                    Rectangle {
+                                        width: 24; height: 20; radius: 4
+                                        color: Theme.bgElevated
+                                        border.color: suitColor(modelData)
+                                        border.width: 1
+                                        Text {
+                                            anchors.centerIn: parent
+                                            text: (modelData ? modelData.charAt(0) : "") + suitSymbol(modelData)
+                                            color: suitColor(modelData)
+                                            font.family: Theme.fontMono
+                                            font.pixelSize: 11
+                                            font.weight: Font.Bold
+                                        }
+                                    }
+                                }
+                            }
+                            Text {
+                                text: flopPickerOpen ? "▲" : "▼"
+                                color: Theme.textMuted
+                                font.pixelSize: 9
+                                anchors.verticalCenter: parent.verticalCenter
+                            }
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: flopPickerOpen = !flopPickerOpen
+                        }
+                    }
+
+                    // Search Input + Quick Filter Chips (hotkey: [/])
+                    TextField {
+                        id: rangeSearchInput
+                        Layout.preferredWidth: 210
+                        Layout.preferredHeight: 28
+                        placeholderText: "Monker filter: T, 9x, JJ+, :tp, :fd, A$s [/]"
+                        text: rangeSearchText
+                        onTextChanged: rangeSearchText = text
+                        color: Theme.textPrimary
+                        font.family: Theme.fontMono
+                        font.pixelSize: 11
+                        leftPadding: 8
+                        rightPadding: rangeFilterActive ? 24 : 8
+                        background: Rectangle {
+                            radius: 6
+                            color: Theme.bgCanvas
+                            border.color: rangeSearchInput.activeFocus ? "#38BDF8" : (rangeFilterActive ? "#2DD4BF" : Theme.borderSubtle)
+                            border.width: 1
+                        }
+                        Keys.onEscapePressed: root.forceActiveFocus()
+                        Keys.onReturnPressed: root.forceActiveFocus()
+
+                        Text {
+                            visible: rangeFilterActive
+                            anchors.right: parent.right
+                            anchors.rightMargin: 7
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "✕"
+                            color: Theme.textMuted
+                            font.pixelSize: 11
+                            font.weight: Font.Bold
+                            MouseArea {
+                                anchors.fill: parent
+                                anchors.margins: -4
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: { rangeSearchText = ""; root.forceActiveFocus() }
+                            }
+                        }
+                    }
+
+                    // Dynamic 1-click quick filter chips
+                    Row {
+                        Layout.preferredWidth: implicitWidth
+                        spacing: 3
+                        property string topRankChip: (st.boardList && st.boardList.length > 0 && st.boardList[0].length > 0)
+                                                     ? (st.boardList[0].charAt(0) + "x") : "Ax"
+                        Repeater {
+                            model: [
+                                parent.topRankChip, "pp", "Ax", ":op", ":tp", ":fd", ":sd", ":air"
+                            ]
+                            Rectangle {
+                                id: qChip
+                                required property var modelData
+                                height: 22; width: qcLbl.implicitWidth + 10; radius: 4
+                                property bool active: rangeSearchText.trim().toLowerCase() === String(qChip.modelData).toLowerCase()
+                                color: qChip.active ? "#115E59" : Theme.bgCanvas
+                                border.color: qChip.active ? "#2DD4BF" : Theme.borderSubtle
+                                border.width: 1
+                                Text {
+                                    id: qcLbl
+                                    anchors.centerIn: parent
+                                    text: String(qChip.modelData)
+                                    color: qChip.active ? "#FFFFFF" : Theme.textMuted
+                                    font.family: Theme.fontMono; font.pixelSize: 9; font.weight: Font.Bold
+                                }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        root.forceActiveFocus()
+                                        rangeSearchText = qChip.active ? "" : String(qChip.modelData)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Item { Layout.fillWidth: true }
+
+                    // Live Pot / Stack / SPR telemetry
+                    Row {
+                        visible: Boolean(activePanel.loaded)
+                        Layout.preferredWidth: implicitWidth
+                        spacing: 10
+                        Text {
+                            text: String(activePanel.actingPos || "")
+                            color: "#93C5FD"
+                            font.family: Theme.fontMono
+                            font.pixelSize: 11
+                            font.weight: Font.Bold
+                        }
+                        Text {
+                            text: "Pot " + Number(activePanel.potBb || 0).toFixed(1) + "bb"
+                            color: Theme.textPrimary
+                            font.family: Theme.fontMono
+                            font.pixelSize: 11
+                            font.weight: Font.DemiBold
+                        }
+                        Text {
+                            text: "Eff " + Number(activePanel.stackBb || 0).toFixed(1) + "bb"
+                            color: Theme.textSecondary
+                            font.family: Theme.fontMono
+                            font.pixelSize: 11
+                        }
+                        Text {
+                            text: "SPR " + Number(activePanel.spr || 0).toFixed(2)
+                            color: Theme.textMuted
+                            font.family: Theme.fontMono
+                            font.pixelSize: 11
+                        }
+                    }
+                }
+            }
+        }
+
+        // =====================================================================
+        // 2. PLO4 EMBEDDED WORKSPACE (when Game == PLO4)
+        // =====================================================================
+        Plo4ExplorerView {
+            visible: isPlo4
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+        }
+
+        // =====================================================================
+        // 3. NLHE FULL-PAGE WORKSPACE (when Game == NLHE)
+        // =====================================================================
+        ColumnLayout {
+            visible: !isPlo4
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            spacing: 10
+
+            // 3a. Searchable Flop Picker Drawer (collapsible)
+            Rectangle {
+                visible: flopPickerOpen
+                Layout.fillWidth: true
+                Layout.preferredHeight: 220
+                radius: 10
+                color: Theme.bgSurface
+                border.color: "#3B82F6"
+                border.width: 1
+
+                ColumnLayout {
+                    anchors.fill: parent
+                    anchors.margins: 10
+                    spacing: 8
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+                        TextField {
+                            id: flopSearchInput
+                            Layout.preferredWidth: 190
+                            Layout.preferredHeight: 28
+                            placeholderText: "Search flop (e.g. AK7, AsKd)..."
+                            text: flopSearchText
+                            onTextChanged: flopSearchText = text
+                            color: Theme.textPrimary
+                            font.family: Theme.fontMono
+                            font.pixelSize: 11
+                            background: Rectangle {
+                                radius: 6
+                                color: Theme.bgCanvas
+                                border.color: flopSearchInput.activeFocus ? Theme.accent : Theme.borderSubtle
+                            }
+                        }
+                        Row {
+                            Layout.preferredWidth: implicitWidth
+                            spacing: 4
+                            Repeater {
+                                model: [
+                                    { id: 0, lbl: "All" },
+                                    { id: 1, lbl: "Rainbow" },
+                                    { id: 2, lbl: "Two-Tone" },
+                                    { id: 3, lbl: "Monotone" },
+                                    { id: 4, lbl: "Paired" }
+                                ]
+                                Rectangle {
+                                    height: 26
+                                    width: tfLbl.implicitWidth + 14
+                                    radius: 5
+                                    color: flopTexFilter === modelData.id ? Theme.accent : Theme.bgElevated
+                                    border.color: flopTexFilter === modelData.id ? Theme.accentHover : Theme.borderSubtle
+                                    Text {
+                                        id: tfLbl
+                                        anchors.centerIn: parent
+                                        text: modelData.lbl
+                                        color: flopTexFilter === modelData.id ? "#FFFFFF" : Theme.textSecondary
+                                        font.pixelSize: 11
+                                        font.weight: Font.Medium
+                                    }
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: flopTexFilter = modelData.id
+                                    }
+                                }
+                            }
+                        }
+                        Item { Layout.fillWidth: true }
+                        Text {
+                            text: "Click any flop to load instantly"
+                            color: Theme.textMuted
+                            font.pixelSize: 11
+                        }
+                    }
+
+                    Flickable {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        clip: true
+                        contentWidth: width
+                        contentHeight: flopGridFlow.implicitHeight
+                        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                        Flow {
+                            id: flopGridFlow
+                            width: parent.width
+                            spacing: 6
+                            Repeater {
+                                model: root.flopListCache
+                                Rectangle {
+                                    id: flopPill
+                                    required property var modelData
+                                    property string bStr: String(flopPill.modelData.label || "")
+                                    property int fIdx: Number(flopPill.modelData.idx || 0)
+                                    visible: flopMatchesFilter(flopPill.bStr)
+                                    width: 78; height: 28; radius: 6
+                                    property bool cur: Number(st.flopIdx) === flopPill.fIdx
+                                    color: cur ? "#1D4ED8" : Theme.bgElevated
+                                    border.color: cur ? "#60A5FA" : "#2F9E66"
+                                    border.width: 1
+                                    Row {
+                                        anchors.centerIn: parent
+                                        spacing: 2
+                                        Repeater {
+                                            model: flopPill.bStr.length >= 6 ? [
+                                                flopPill.bStr.substring(0, 2),
+                                                flopPill.bStr.substring(2, 4),
+                                                flopPill.bStr.substring(4, 6)
+                                            ] : []
+                                            Text {
+                                                text: modelData.charAt(0) + suitSymbol(modelData)
+                                                color: flopPill.cur ? "#FFFFFF" : suitColor(modelData)
+                                                font.family: Theme.fontMono
+                                                font.pixelSize: 11
+                                                font.weight: Font.Bold
+                                            }
+                                        }
+                                    }
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            selectedCellIdx = -1
+                                            flopPickerOpen = false
+                                            tr.setExplorerFlop(flopPill.fIdx)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 3b. Breadcrumb Trail + Action Frequency Cards / Stacked Multi-Stack Compare Bars
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.preferredHeight: isCompare ? 132 : (Boolean(st.awaitingRunout) ? 168 : 84)
+                radius: 10
+                color: Theme.bgSurface
+                border.color: Theme.borderSubtle
+                border.width: 1
+
+                ColumnLayout {
+                    anchors.fill: parent
+                    anchors.margins: 10
+                    spacing: 6
+
+                    // Breadcrumbs + Compare Pair Selectors
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+
+                        // Breadcrumb trail (plain Row — Qt 6.4 safe)
+                        Row {
+                            Layout.preferredWidth: implicitWidth
+                            spacing: 4
+                            Repeater {
+                                model: activePanel.breadcrumbs || []
+                                Row {
+                                    spacing: 4
+                                    Text {
+                                        visible: index > 0
+                                        text: "›"
+                                        color: Theme.textMuted
+                                        font.pixelSize: 12
+                                        anchors.verticalCenter: parent.verticalCenter
+                                    }
+                                    Rectangle {
+                                        id: bcPill
+                                        height: 24
+                                        width: bcLbl.implicitWidth + 14
+                                        radius: 5
+                                        property bool isLast: index === ((activePanel.breadcrumbs || []).length - 1)
+                                        color: bcPill.isLast ? Theme.accent : (modelData.isStreetHead ? "#1E3A5F" : Theme.bgElevated)
+                                        border.color: bcPill.isLast ? Theme.accentHover : Theme.borderSubtle
+                                        Text {
+                                            id: bcLbl
+                                            anchors.centerIn: parent
+                                            text: modelData.label || ""
+                                            color: bcPill.isLast ? "#FFFFFF" : Theme.textPrimary
+                                            font.family: Theme.fontMono
+                                            font.pixelSize: 11
+                                            font.weight: bcPill.isLast ? Font.Bold : Font.Medium
+                                        }
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: {
+                                                selectedCellIdx = -1
+                                                tr.explorerJumpBreadcrumb(index)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Item { Layout.fillWidth: true }
+
+                        // Compare L vs R spot pickers
+                        Row {
+                            visible: isCompare
+                            Layout.preferredWidth: implicitWidth
+                            spacing: 4
+                            Text { text: "L:"; color: "#60A5FA"; font.family: Theme.fontMono; font.pixelSize: 10; font.weight: Font.Bold; anchors.verticalCenter: parent.verticalCenter }
+                            Repeater {
+                                model: [
+                                    { pt: 1, lbl: "100 SRP" }, { pt: 9, lbl: "200 SRP" },
+                                    { pt: 0, lbl: "100 3BP" }, { pt: 4, lbl: "200 3BP" },
+                                    { pt: 2, lbl: "100 4BP" }, { pt: 10, lbl: "200 4BP" }
+                                ]
+                                Rectangle {
+                                    height: 22; width: lcLbl.implicitWidth + 10; radius: 4
+                                    property bool sel: Number(st.leftPt) === modelData.pt
+                                    color: sel ? "#1E3A5F" : Theme.bgCanvas
+                                    border.color: sel ? "#3B82F6" : Theme.borderSubtle
+                                    Text { id: lcLbl; anchors.centerIn: parent; text: modelData.lbl; color: sel ? "#93C5FD" : Theme.textMuted; font.family: Theme.fontMono; font.pixelSize: 9; font.weight: Font.Bold }
+                                    MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: tr.setExplorerComparePair(modelData.pt, Number(st.rightPt)) }
+                                }
+                            }
+                            Text { text: "vs R:"; color: "#FBBF24"; font.family: Theme.fontMono; font.pixelSize: 10; font.weight: Font.Bold; anchors.verticalCenter: parent.verticalCenter }
+                            Repeater {
+                                model: [
+                                    { pt: 1, lbl: "100 SRP" }, { pt: 9, lbl: "200 SRP" },
+                                    { pt: 0, lbl: "100 3BP" }, { pt: 4, lbl: "200 3BP" },
+                                    { pt: 2, lbl: "100 4BP" }, { pt: 10, lbl: "200 4BP" }
+                                ]
+                                Rectangle {
+                                    height: 22; width: rcLbl.implicitWidth + 10; radius: 4
+                                    property bool sel: Number(st.rightPt) === modelData.pt
+                                    color: sel ? "#452C12" : Theme.bgCanvas
+                                    border.color: sel ? "#F59E0B" : Theme.borderSubtle
+                                    Text { id: rcLbl; anchors.centerIn: parent; text: modelData.lbl; color: sel ? "#FDE68A" : Theme.textMuted; font.family: Theme.fontMono; font.pixelSize: 9; font.weight: Font.Bold }
+                                    MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: tr.setExplorerComparePair(Number(st.leftPt), modelData.pt) }
+                                }
+                            }
+                            Rectangle { width: 1; height: 18; color: Theme.borderDefault; anchors.verticalCenter: parent.verticalCenter }
+                            Rectangle {
+                                height: 22; width: dmLbl.implicitWidth + 14; radius: 4
+                                color: deltaMode ? "#7C2D12" : Theme.bgCanvas
+                                border.color: deltaMode ? "#FB923C" : Theme.borderSubtle
+                                Text {
+                                    id: dmLbl
+                                    anchors.centerIn: parent
+                                    text: deltaMode ? "Δ Heatmap: ON [D]" : "Δ Heatmap [D]"
+                                    color: deltaMode ? "#FFEDD5" : Theme.textSecondary
+                                    font.family: Theme.fontMono; font.pixelSize: 9; font.weight: Font.Bold
+                                }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: { root.forceActiveFocus(); deltaMode = !deltaMode }
+                                }
+                            }
+                        }
+                    }
+
+                    // STACKED MULTI-STACK FREQUENCY COMPARISON BARS (Compare mode)
+                    Column {
+                        visible: isCompare && !Boolean(st.awaitingRunout)
+                        Layout.fillWidth: true
+                        spacing: 4
+
+                        // L Stack Bar (e.g. 100bb) — recalculates live when search filter is active!
+                        RowLayout {
+                            width: parent.width
+                            spacing: 8
+                            Text {
+                                Layout.preferredWidth: 118
+                                text: "L · " + String((st.left && st.left.potName) ? st.left.potName : "").split("(")[0].trim()
+                                      + (rangeFilterActive ? (" [" + filtLeft.totalCombos.toFixed(0) + "c]") : "")
+                                color: "#60A5FA"
+                                font.family: Theme.fontMono; font.pixelSize: 10; font.weight: Font.Bold
+                            }
+                            Rectangle {
+                                Layout.fillWidth: true
+                                height: 20; radius: 4; color: Theme.bgCanvas; clip: true
+                                border.color: rangeFilterActive ? "#2DD4BF" : "#1E3A5F"; border.width: 1
+                                Row {
+                                    anchors.fill: parent
+                                    Repeater {
+                                        model: filtLeft.summary || []
+                                        Rectangle {
+                                            height: parent.height
+                                            width: parent.width * Math.max(0, Number(modelData.pct || 0) / 100.0)
+                                            color: modelData.color || Theme.accent
+                                            clip: true
+                                            Text {
+                                                visible: parent.width >= 54
+                                                anchors.centerIn: parent
+                                                text: (modelData.label || "") + " " + Number(modelData.pct || 0).toFixed(1) + "%"
+                                                color: "#FFFFFF"
+                                                font.family: Theme.fontMono; font.pixelSize: 9; font.weight: Font.Bold
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            Text {
+                                Layout.preferredWidth: 74
+                                horizontalAlignment: Text.AlignRight
+                                text: "Agg " + Number(filtLeft.aggPct || 0).toFixed(1) + "%"
+                                color: "#93C5FD"
+                                font.family: Theme.fontMono; font.pixelSize: 10; font.weight: Font.Bold
+                            }
+                        }
+
+                        // R Stack Bar (e.g. 200bb) — stacked directly underneath for instant visual comparison!
+                        RowLayout {
+                            width: parent.width
+                            spacing: 8
+                            Text {
+                                Layout.preferredWidth: 118
+                                text: "R · " + String((st.right && st.right.potName) ? st.right.potName : "").split("(")[0].trim()
+                                      + (rangeFilterActive ? (" [" + filtRight.totalCombos.toFixed(0) + "c]") : "")
+                                color: "#FBBF24"
+                                font.family: Theme.fontMono; font.pixelSize: 10; font.weight: Font.Bold
+                            }
+                            Rectangle {
+                                Layout.fillWidth: true
+                                height: 20; radius: 4; color: Theme.bgCanvas; clip: true
+                                border.color: rangeFilterActive ? "#2DD4BF" : "#78350F"; border.width: 1
+                                Row {
+                                    anchors.fill: parent
+                                    Repeater {
+                                        model: filtRight.summary || []
+                                        Rectangle {
+                                            height: parent.height
+                                            width: parent.width * Math.max(0, Number(modelData.pct || 0) / 100.0)
+                                            color: modelData.color || Theme.accent
+                                            clip: true
+                                            Text {
+                                                visible: parent.width >= 54
+                                                anchors.centerIn: parent
+                                                text: (modelData.label || "") + " " + Number(modelData.pct || 0).toFixed(1) + "%"
+                                                color: "#FFFFFF"
+                                                font.family: Theme.fontMono; font.pixelSize: 9; font.weight: Font.Bold
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            Text {
+                                Layout.preferredWidth: 74
+                                horizontalAlignment: Text.AlignRight
+                                property real dAgg: Number(filtRight.aggPct || 0) - Number(filtLeft.aggPct || 0)
+                                text: "Δ " + (dAgg >= 0 ? "+" : "") + dAgg.toFixed(1) + "%"
+                                color: dAgg > 1.0 ? "#F87171" : (dAgg < -1.0 ? "#34D399" : Theme.textSecondary)
+                                font.family: Theme.fontMono; font.pixelSize: 10; font.weight: Font.Bold
+                            }
+                        }
+
+                        // Clickable action step pills (steps both L and R down the tree; shows filtered % when filter active!)
+                        Flow {
+                            width: parent.width
+                            spacing: 5
+                            Repeater {
+                                model: filtRight.summary || []
+                                Rectangle {
+                                    id: cmpActPill
+                                    required property var modelData
+                                    height: 22; width: capLbl.implicitWidth + 14; radius: 4
+                                    color: Theme.bgCanvas
+                                    border.color: cmpActPill.modelData.isTerminal ? Theme.borderSubtle : (cmpActPill.modelData.color || Theme.borderDefault)
+                                    opacity: cmpActPill.modelData.isTerminal ? 0.55 : 1.0
+                                    Text {
+                                        id: capLbl
+                                        anchors.centerIn: parent
+                                        text: (cmpActPill.modelData.label || "") + " " + Number(cmpActPill.modelData.pct || 0).toFixed(1) + "%"
+                                        color: Theme.textPrimary
+                                        font.family: Theme.fontMono; font.pixelSize: 9; font.weight: Font.Bold
+                                    }
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        enabled: !cmpActPill.modelData.isTerminal
+                                        cursorShape: cmpActPill.modelData.isTerminal ? Qt.ArrowCursor : Qt.PointingHandCursor
+                                        onClicked: { selectedCellIdx = -1; tr.explorerTakeAction(cmpActPill.modelData.index) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Action Legend Pills (Single mode — recalculates live when search filter is active!)
+                    Flow {
+                        visible: !isCompare && !Boolean(st.awaitingRunout)
+                        Layout.fillWidth: true
+                        spacing: 6
+                        Rectangle {
+                            visible: rangeFilterActive
+                            height: 28; width: fBadge.implicitWidth + 14; radius: 6
+                            color: "#115E59"; border.color: "#2DD4BF"; border.width: 1
+                            Text {
+                                id: fBadge
+                                anchors.centerIn: parent
+                                text: "FILTERED · " + Number(filtPrimary.totalCombos || 0).toFixed(1) + "c"
+                                color: "#FFFFFF"; font.family: Theme.fontMono; font.pixelSize: 10; font.weight: Font.Bold
+                            }
+                        }
+                        Repeater {
+                            model: filtPrimary.summary || []
+                            Rectangle {
+                                id: actPill
+                                required property var modelData
+                                height: 28
+                                width: apRow.implicitWidth + 18
+                                radius: 6
+                                color: apMa.containsMouse && !actPill.modelData.isTerminal ? "#1E293B" : Theme.bgCanvas
+                                border.color: actPill.modelData.isTerminal ? Theme.borderSubtle : (actPill.modelData.color || Theme.borderDefault)
+                                border.width: 1
+                                opacity: actPill.modelData.isTerminal ? 0.6 : 1.0
+
+                                Row {
+                                    id: apRow
+                                    anchors.centerIn: parent
+                                    spacing: 6
+                                    Rectangle {
+                                        width: 9; height: 9; radius: 2
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        color: actPill.modelData.color || Theme.accent
+                                    }
+                                    Text {
+                                        text: (actPill.modelData.label || "") + " " + Number(actPill.modelData.pct || 0).toFixed(1) + "%"
+                                        color: Theme.textPrimary
+                                        font.family: Theme.fontMono
+                                        font.pixelSize: 11
+                                        font.weight: Font.Bold
+                                    }
+                                }
+                                MouseArea {
+                                    id: apMa
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    enabled: !actPill.modelData.isTerminal
+                                    cursorShape: actPill.modelData.isTerminal ? Qt.ArrowCursor : Qt.PointingHandCursor
+                                    onClicked: {
+                                        selectedCellIdx = -1
+                                        tr.explorerTakeAction(actPill.modelData.index)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // 4x13 Suit-Row Runout Grid (when at Turn/River exit)
+                    Column {
+                        visible: Boolean(st.awaitingRunout)
+                        spacing: 3
+                        Text {
+                            text: "Pick " + (st.nextRunoutStreet || "Turn") + " card  (green = cached instant load · dark = live GPU solve)"
+                            color: Theme.textSecondary
+                            font.pixelSize: 11
+                            font.weight: Font.DemiBold
+                        }
+                        Repeater {
+                            model: [3, 2, 1, 0]  // Spades, Hearts, Diamonds, Clubs
+                            Row {
+                                id: suitRow
+                                required property int modelData
+                                spacing: 3
+                                Repeater {
+                                    model: 13
+                                    Rectangle {
+                                        property int rIdx: 12 - index
+                                        property int cId: rIdx * 4 + suitRow.modelData
+                                        property var cardObj: {
+                                            var arr = st.runoutCards || []
+                                            for (var i = 0; i < arr.length; ++i) {
+                                                if (Number(arr[i].id) === cId) return arr[i]
+                                            }
+                                            return null
+                                        }
+                                        property bool isDead: !cardObj || Boolean(cardObj.dead)
+                                        property bool isCached: cardObj && Boolean(cardObj.cached)
+                                        width: 34; height: 22; radius: 4
+                                        color: isDead ? "#0F1218" : (isCached ? "#14532D" : Theme.bgElevated)
+                                        border.color: isDead ? "#1A1E28" : (isCached ? "#4ADE80" : Theme.borderSubtle)
+                                        border.width: 1
+                                        opacity: isDead ? 0.25 : 1.0
+                                        Text {
+                                            anchors.centerIn: parent
+                                            text: cardObj ? (cardObj.card.charAt(0) + suitSymbol(cardObj.card)) : ""
+                                            color: isDead ? Theme.textMuted : suitColor(cardObj ? cardObj.card : "")
+                                            font.family: Theme.fontMono
+                                            font.pixelSize: 10
+                                            font.weight: Font.Bold
+                                        }
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            enabled: !isDead
+                                            cursorShape: isDead ? Qt.ArrowCursor : Qt.PointingHandCursor
+                                            onClicked: {
+                                                selectedCellIdx = -1
+                                                tr.explorerSelectRunout(cId)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 3c. MAIN MATRIX + COMBO INSPECTOR (Single Mode) OR SIDE-BY-SIDE COMPARE
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                spacing: 12
+
+                // SINGLE MODE: 13x13 Strategy Matrix (true square, GTO Wizard visual polish)
+                Item {
+                    id: singleMatrixHost
+                    visible: !isCompare
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    property int cSize: Math.max(26, Math.floor((Math.min(width, height) - 24) / 13))
+
+                    Grid {
+                        id: singleMatrix
+                        anchors.centerIn: parent
+                        columns: 13
+                        rows: 13
+                        spacing: 2
+
+                        Repeater {
+                            model: (activePanel.cells || [])
+                            Rectangle {
+                                id: mCell
+                                required property var modelData
+                                required property int index
+                                property bool isLocked: selectedCellIdx === mCell.index
+                                property bool isHero: Number(st.heroCell) === mCell.index
+                                property bool isMatch: !rangeFilterActive || (searchMask && searchMask[mCell.index])
+                                property real reachFrac: Math.max(0.0, Math.min(1.0, Number(mCell.modelData.reach || 0)))
+
+                                width: singleMatrixHost.cSize
+                                height: singleMatrixHost.cSize
+                                radius: 3
+                                color: mCell.isMatch ? "#1A202B" : "#0D1016"
+                                clip: true
+                                border.width: mCell.isLocked ? 2 : (mCell.isHero ? 2 : (mCellMa.containsMouse && mCell.isMatch ? 1.5 : 0))
+                                border.color: mCell.isLocked ? "#38BDF8" : (mCell.isHero ? "#F0B93A" : "#FFFFFF")
+
+                                Item {
+                                    visible: mCell.isMatch && mCell.reachFrac >= 0.005
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.bottom: parent.bottom
+                                    height: Math.max(2, Math.round(parent.height * mCell.reachFrac))
+
+                                    Row {
+                                        anchors.fill: parent
+                                        Repeater {
+                                            model: mCell.modelData.probs || []
+                                            Rectangle {
+                                                height: parent.height
+                                                width: parent.width * Math.max(0, Number(modelData || 0) / 100.0)
+                                                color: (mCell.modelData.colors && mCell.modelData.colors[index]) ? mCell.modelData.colors[index] : Theme.accent
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: mCell.modelData.hand || ""
+                                    color: !mCell.isMatch ? "#262C38" : (mCell.reachFrac >= 0.03 ? "#FFFFFF" : "#556075")
+                                    font.family: Theme.fontMono
+                                    font.pixelSize: Math.max(9, Math.min(12, Math.floor(singleMatrixHost.cSize * 0.30)))
+                                    font.weight: Font.Bold
+                                }
+
+                                MouseArea {
+                                    id: mCellMa
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onEntered: hoveredCellIdx = mCell.index
+                                    onClicked: selectedCellIdx = (selectedCellIdx === mCell.index) ? -1 : mCell.index
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // SINGLE MODE: Right Per-Suit Combo Breakdown Panel (GTO Wizard style)
+                Rectangle {
+                    id: inspPanel
+                    visible: !isCompare
+                    Layout.preferredWidth: 380
+                    Layout.fillHeight: true
+                    radius: 10
+                    color: Theme.bgElevated
+                    border.color: selectedCellIdx >= 0 ? "#38BDF8" : Theme.borderDefault
+                    border.width: 1
+
+                    property int inspectIdx: selectedCellIdx >= 0 ? selectedCellIdx : hoveredCellIdx
+                    property var inspectCell: (inspectIdx >= 0 && activePanel.cells && inspectIdx < activePanel.cells.length)
+                                              ? activePanel.cells[inspectIdx] : null
+                    property var inspectCombos: (inspectIdx >= 0 && curStreet >= 0)
+                                                ? filterComboList(tr.explorerCombosForCell(inspectIdx), rangeSearchText, st.boardList || [])
+                                                : []
+
+                    ColumnLayout {
+                        anchors.fill: parent
+                        anchors.margins: 12
+                        spacing: 8
+
+                        // BOARD badge row
+                        RowLayout {
+                            Layout.fillWidth: true
+                            visible: curStreet >= 0 && (st.boardList || []).length > 0
+                            spacing: 6
+                            Text {
+                                text: "BOARD"
+                                color: Theme.textMuted
+                                font.family: Theme.fontMono
+                                font.pixelSize: 9
+                                font.weight: Font.Bold
+                            }
+                            Row {
+                                spacing: 3
+                                Repeater {
+                                    model: st.boardList || []
+                                    Rectangle {
+                                        width: 24; height: 19; radius: 3
+                                        color: "#F5F7FA"
+                                        Text {
+                                            anchors.centerIn: parent
+                                            text: (modelData ? modelData.charAt(0) : "") + suitSymbol(modelData)
+                                            color: cardBadgeSuitColor(modelData)
+                                            font.family: Theme.fontMono
+                                            font.pixelSize: 10
+                                            font.weight: Font.Black
+                                        }
+                                    }
+                                }
+                            }
+                            Item { Layout.fillWidth: true }
+                            Text {
+                                text: Number(activePanel.totalCombos || 0).toFixed(1) + " combos"
+                                color: Theme.textMuted
+                                font.family: Theme.fontMono
+                                font.pixelSize: 10
+                            }
+                        }
+
+                        // Hand Header + LOCKED pill
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Text {
+                                text: inspPanel.inspectCell ? String(inspPanel.inspectCell.hand || "—") : "—"
+                                color: (inspPanel.inspectIdx >= 0 && inspPanel.inspectIdx === Number(st.heroCell)) ? "#F0B93A" : Theme.textPrimary
+                                font.family: Theme.fontMono
+                                font.pixelSize: 17
+                                font.weight: Font.Black
+                            }
+                            Text {
+                                text: inspPanel.inspectCell
+                                      ? (Number(inspPanel.inspectCell.combos || 0).toFixed(2) + " combos")
+                                      : "Hover or click cell"
+                                color: Theme.textSecondary
+                                font.family: Theme.fontMono
+                                font.pixelSize: 11
+                            }
+                            Item { Layout.fillWidth: true }
+                            Rectangle {
+                                visible: selectedCellIdx >= 0
+                                height: 20; width: lockTxt.implicitWidth + 12; radius: 4
+                                color: "#1B3A4B"; border.color: "#38BDF8"; border.width: 1
+                                Text {
+                                    id: lockTxt
+                                    anchors.centerIn: parent
+                                    text: "LOCKED ✕"
+                                    color: "#7DD3FC"
+                                    font.family: Theme.fontMono
+                                    font.pixelSize: 9
+                                    font.weight: Font.Bold
+                                }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: selectedCellIdx = -1
+                                }
+                            }
+                        }
+
+                        // Aggregate class strategy summary (color dots + % + EV)
+                        Flow {
+                            visible: inspPanel.inspectCell !== null
+                            Layout.fillWidth: true
+                            spacing: 8
+                            Repeater {
+                                model: (inspPanel.inspectCell && inspPanel.inspectCell.probs) ? inspPanel.inspectCell.probs : []
+                                Row {
+                                    visible: Number(modelData || 0) >= 0.5
+                                    spacing: 4
+                                    Rectangle {
+                                        width: 8; height: 8; radius: 2
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        color: (inspPanel.inspectCell && inspPanel.inspectCell.colors) ? inspPanel.inspectCell.colors[index] : "#888"
+                                    }
+                                    Text {
+                                        property string lbl: (inspPanel.inspectCell && inspPanel.inspectCell.labels) ? inspPanel.inspectCell.labels[index] : ""
+                                        property string evTxt: (inspPanel.inspectCell && inspPanel.inspectCell.hasEv && inspPanel.inspectCell.evs && inspPanel.inspectCell.evs[index] !== undefined)
+                                                               ? (" (" + Number(inspPanel.inspectCell.evs[index]).toFixed(2) + ")") : ""
+                                        text: lbl + " " + Number(modelData || 0).toFixed(0) + "%" + evTxt
+                                        color: Theme.textPrimary
+                                        font.family: Theme.fontMono
+                                        font.pixelSize: 10
+                                        font.weight: Font.Bold
+                                    }
+                                }
+                            }
+                        }
+
+                        Rectangle { Layout.fillWidth: true; height: 1; color: Theme.borderSubtle }
+
+                        Text {
+                            text: curStreet < 0
+                                  ? "PREFLOP 169-CLASS STRATEGY  (hover or click cell to lock)"
+                                  : "BY SUIT COMBO  (hover or click cell to lock)"
+                            color: Theme.textMuted
+                            font.family: Theme.fontMono
+                            font.pixelSize: 9
+                            font.weight: Font.Bold
+                        }
+
+                        // Exact Suit Combos Cards (white mini-cards + inline action freq + 6px bar)
+                        ListView {
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            clip: true
+                            spacing: 6
+                            model: inspPanel.inspectCombos
+                            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                            delegate: Rectangle {
+                                id: comboDel
+                                required property var modelData
+                                width: ListView.view.width
+                                height: 46
+                                radius: 6
+                                color: comboDel.modelData.isHero ? "#242A1E" : Theme.bgCanvas
+                                border.color: comboDel.modelData.isHero ? "#F0B93A" : Theme.borderSubtle
+                                border.width: comboDel.modelData.isHero ? 1.5 : 1
+
+                                ColumnLayout {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 8
+                                    anchors.rightMargin: 8
+                                    anchors.topMargin: 5
+                                    anchors.bottomMargin: 5
+                                    spacing: 4
+
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 6
+
+                                        // White mini playing-card badges
+                                        Row {
+                                            spacing: 3
+                                            Repeater {
+                                                model: comboDel.modelData.combo && comboDel.modelData.combo.length >= 4
+                                                       ? [comboDel.modelData.combo.substring(0, 2), comboDel.modelData.combo.substring(2, 4)]
+                                                       : []
+                                                Rectangle {
+                                                    width: 24; height: 18; radius: 3
+                                                    color: "#F5F7FA"
+                                                    Text {
+                                                        anchors.centerIn: parent
+                                                        text: modelData.charAt(0) + suitSymbol(modelData)
+                                                        color: cardBadgeSuitColor(modelData)
+                                                        font.family: Theme.fontMono
+                                                        font.pixelSize: 11
+                                                        font.weight: Font.Black
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        // Colored inline action percentages
+                                        Row {
+                                            spacing: 6
+                                            Repeater {
+                                                model: comboDel.modelData.probs || []
+                                                Text {
+                                                    visible: Number(modelData || 0) >= 1.0
+                                                    text: ((comboDel.modelData.labels && comboDel.modelData.labels[index]) ? comboDel.modelData.labels[index] : "") + " " + Number(modelData || 0).toFixed(0) + "%"
+                                                    color: (comboDel.modelData.colors && comboDel.modelData.colors[index]) ? comboDel.modelData.colors[index] : "#888"
+                                                    font.family: Theme.fontMono
+                                                    font.pixelSize: 10
+                                                    font.weight: Font.Bold
+                                                }
+                                            }
+                                        }
+
+                                        Item { Layout.fillWidth: true }
+
+                                        Text {
+                                            visible: Boolean(comboDel.modelData.hasEv)
+                                            text: Number(comboDel.modelData.bestEv || 0).toFixed(2) + "bb"
+                                            color: "#93C5FD"
+                                            font.family: Theme.fontMono
+                                            font.pixelSize: 9
+                                            font.weight: Font.Bold
+                                        }
+
+                                        Text {
+                                            text: (Number(comboDel.modelData.reach || 0) * 100.0).toFixed(0) + "%"
+                                            color: Theme.textMuted
+                                            font.family: Theme.fontMono
+                                            font.pixelSize: 9
+                                        }
+                                    }
+
+                                    // 6px proportional strategy bar
+                                    Rectangle {
+                                        Layout.fillWidth: true
+                                        height: 6
+                                        radius: 3
+                                        color: "#151A22"
+                                        clip: true
+                                        Row {
+                                            anchors.fill: parent
+                                            Repeater {
+                                                model: comboDel.modelData.probs || []
+                                                Rectangle {
+                                                    height: parent.height
+                                                    width: parent.width * Math.max(0, Number(modelData || 0) / 100.0)
+                                                    color: (comboDel.modelData.colors && comboDel.modelData.colors[index]) ? comboDel.modelData.colors[index] : Theme.accent
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // COMPARE MODE (Side-by-Side): Left Matrix
+                Rectangle {
+                    visible: isCompare && !deltaMode
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    radius: 10
+                    color: Theme.bgSurface
+                    border.color: "#60A5FA"
+                    border.width: 1
+                    property var cmpPanel: st.left || ({})
+
+                    ColumnLayout {
+                        anchors.fill: parent
+                        anchors.margins: 8
+                        spacing: 4
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Text {
+                                text: "L · " + String(parent.parent.parent.cmpPanel.potName || "")
+                                color: "#60A5FA"
+                                font.family: Theme.fontMono; font.pixelSize: 11; font.weight: Font.Bold
+                            }
+                            Item { Layout.fillWidth: true }
+                            Text {
+                                text: "SPR " + Number(parent.parent.parent.cmpPanel.spr || 0).toFixed(1)
+                                color: Theme.textSecondary
+                                font.family: Theme.fontMono; font.pixelSize: 10
+                            }
+                        }
+
+                        Item {
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            Grid {
+                                id: cmpGridL
+                                property real sideLen: Math.min(parent.width, parent.height)
+                                width: sideLen; height: sideLen
+                                anchors.centerIn: parent
+                                columns: 13; rows: 13; spacing: 2
+
+                                Repeater {
+                                    model: (st.left && st.left.cells) ? st.left.cells : []
+                                    Rectangle {
+                                        id: cCellL
+                                        required property var modelData
+                                        required property int index
+                                        property bool isLocked: selectedCellIdx === cCellL.index
+                                        property bool isHov: hoveredCellIdx === cCellL.index
+                                        property bool isMatch: !rangeFilterActive || (searchMask && searchMask[cCellL.index])
+                                        width: Math.floor((cmpGridL.width - 24) / 13)
+                                        height: Math.floor((cmpGridL.height - 24) / 13)
+                                        radius: 2
+                                        color: cCellL.isMatch ? "#1A202B" : "#0D1016"
+                                        border.color: cCellL.isLocked ? "#38BDF8" : (cCellL.isHov && cCellL.isMatch ? "#FFFFFF" : (cCellL.isMatch ? "#1E2430" : "#121620"))
+                                        border.width: (cCellL.isLocked || (cCellL.isHov && cCellL.isMatch)) ? 2 : 1
+                                        clip: true
+                                        property real rf: Math.max(0, Math.min(1, Number(modelData.reach || 0)))
+                                        Row {
+                                            visible: cCellL.isMatch
+                                            anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
+                                            height: parent.height * cCellL.rf
+                                            Repeater {
+                                                model: cCellL.modelData.probs || []
+                                                Rectangle {
+                                                    height: parent.height
+                                                    width: parent.width * Math.max(0, Number(modelData || 0) / 100.0)
+                                                    color: (cCellL.modelData.colors && cCellL.modelData.colors[index]) ? cCellL.modelData.colors[index] : Theme.accent
+                                                }
+                                            }
+                                        }
+                                        Text {
+                                            anchors.centerIn: parent
+                                            text: cCellL.modelData.hand || ""
+                                            color: !cCellL.isMatch ? "#262C38" : (cCellL.rf > 0.05 ? "#FFFFFF" : "#556075")
+                                            font.family: Theme.fontMono
+                                            font.pixelSize: Math.max(8, Math.min(11, Math.floor(parent.width * 0.28)))
+                                            font.weight: Font.Bold
+                                        }
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onEntered: hoveredCellIdx = cCellL.index
+                                            onClicked: selectedCellIdx = (selectedCellIdx === cCellL.index) ? -1 : cCellL.index
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // COMPARE MODE (Side-by-Side): Right Matrix
+                Rectangle {
+                    visible: isCompare && !deltaMode
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    radius: 10
+                    color: Theme.bgSurface
+                    border.color: "#FBBF24"
+                    border.width: 1
+                    property var cmpPanel: st.right || ({})
+
+                    ColumnLayout {
+                        anchors.fill: parent
+                        anchors.margins: 8
+                        spacing: 4
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Text {
+                                text: "R · " + String(parent.parent.parent.cmpPanel.potName || "")
+                                color: "#FBBF24"
+                                font.family: Theme.fontMono; font.pixelSize: 11; font.weight: Font.Bold
+                            }
+                            Item { Layout.fillWidth: true }
+                            Text {
+                                text: "SPR " + Number(parent.parent.parent.cmpPanel.spr || 0).toFixed(1)
+                                color: Theme.textSecondary
+                                font.family: Theme.fontMono; font.pixelSize: 10
+                            }
+                        }
+
+                        Item {
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            Grid {
+                                id: cmpGridR
+                                property real sideLen: Math.min(parent.width, parent.height)
+                                width: sideLen; height: sideLen
+                                anchors.centerIn: parent
+                                columns: 13; rows: 13; spacing: 2
+
+                                Repeater {
+                                    model: (st.right && st.right.cells) ? st.right.cells : []
+                                    Rectangle {
+                                        id: cCellR
+                                        required property var modelData
+                                        required property int index
+                                        property bool isLocked: selectedCellIdx === cCellR.index
+                                        property bool isHov: hoveredCellIdx === cCellR.index
+                                        property bool isMatch: !rangeFilterActive || (searchMask && searchMask[cCellR.index])
+                                        width: Math.floor((cmpGridR.width - 24) / 13)
+                                        height: Math.floor((cmpGridR.height - 24) / 13)
+                                        radius: 2
+                                        color: cCellR.isMatch ? "#1A202B" : "#0D1016"
+                                        border.color: cCellR.isLocked ? "#38BDF8" : (cCellR.isHov && cCellR.isMatch ? "#FFFFFF" : (cCellR.isMatch ? "#1E2430" : "#121620"))
+                                        border.width: (cCellR.isLocked || (cCellR.isHov && cCellR.isMatch)) ? 2 : 1
+                                        clip: true
+                                        property real rf: Math.max(0, Math.min(1, Number(modelData.reach || 0)))
+                                        Row {
+                                            visible: cCellR.isMatch
+                                            anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
+                                            height: parent.height * cCellR.rf
+                                            Repeater {
+                                                model: cCellR.modelData.probs || []
+                                                Rectangle {
+                                                    height: parent.height
+                                                    width: parent.width * Math.max(0, Number(modelData || 0) / 100.0)
+                                                    color: (cCellR.modelData.colors && cCellR.modelData.colors[index]) ? cCellR.modelData.colors[index] : Theme.accent
+                                                }
+                                            }
+                                        }
+                                        Text {
+                                            anchors.centerIn: parent
+                                            text: cCellR.modelData.hand || ""
+                                            color: !cCellR.isMatch ? "#262C38" : (cCellR.rf > 0.05 ? "#FFFFFF" : "#556075")
+                                            font.family: Theme.fontMono
+                                            font.pixelSize: Math.max(8, Math.min(11, Math.floor(parent.width * 0.28)))
+                                            font.weight: Font.Bold
+                                        }
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onEntered: hoveredCellIdx = cCellR.index
+                                            onClicked: selectedCellIdx = (selectedCellIdx === cCellR.index) ? -1 : cCellR.index
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // COMPARE MODE (Δ Heatmap): 13x13 Aggression Shift Matrix (R − L)
+                Rectangle {
+                    visible: isCompare && deltaMode
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    radius: 10
+                    color: Theme.bgSurface
+                    border.color: "#FB923C"
+                    border.width: 1
+
+                    ColumnLayout {
+                        anchors.fill: parent
+                        anchors.margins: 10
+                        spacing: 6
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Text {
+                                text: "Δ AGGRESSION HEATMAP (R − L):  Red = R bets/raises more · Green = R checks/calls more"
+                                color: "#FDBA74"
+                                font.family: Theme.fontMono; font.pixelSize: 11; font.weight: Font.Bold
+                            }
+                            Item { Layout.fillWidth: true }
+                        }
+
+                        Item {
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            Grid {
+                                id: deltaGrid
+                                property real sideLen: Math.min(parent.width, parent.height)
+                                width: sideLen; height: sideLen
+                                anchors.centerIn: parent
+                                columns: 13; rows: 13; spacing: 2
+
+                                Repeater {
+                                    model: (st.right && st.right.cells) ? st.right.cells : []
+                                    Rectangle {
+                                        id: dCell
+                                        required property var modelData
+                                        required property int index
+                                        property var lCell: (st.left && st.left.cells && dCell.index < st.left.cells.length) ? st.left.cells[dCell.index] : null
+                                        property real dVal: cellAggPct(dCell.modelData) - cellAggPct(dCell.lCell)
+                                        property bool hasR: Math.max(Number(dCell.modelData.reach || 0), Number(dCell.lCell ? dCell.lCell.reach : 0)) >= 0.03
+                                        property bool isLocked: selectedCellIdx === dCell.index
+                                        property bool isHov: hoveredCellIdx === dCell.index
+                                        property bool isMatch: !rangeFilterActive || (searchMask && searchMask[dCell.index])
+
+                                        width: Math.floor((deltaGrid.width - 24) / 13)
+                                        height: Math.floor((deltaGrid.height - 24) / 13)
+                                        radius: 3
+                                        color: dCell.isMatch ? deltaBgColor(dCell.dVal, dCell.hasR) : "#0D1016"
+                                        border.color: dCell.isLocked ? "#38BDF8" : (dCell.isHov && dCell.isMatch ? "#FFFFFF" : "#1E2430")
+                                        border.width: (dCell.isLocked || (dCell.isHov && dCell.isMatch)) ? 2 : 1
+
+                                        Column {
+                                            anchors.centerIn: parent
+                                            spacing: 1
+                                            Text {
+                                                anchors.horizontalCenter: parent.horizontalCenter
+                                                text: dCell.modelData.hand || ""
+                                                color: !dCell.isMatch ? "#262C38" : (dCell.hasR ? "#FFFFFF" : "#4B5563")
+                                                font.family: Theme.fontMono
+                                                font.pixelSize: Math.max(8, Math.min(11, Math.floor(dCell.width * 0.28)))
+                                                font.weight: Font.Bold
+                                            }
+                                            Text {
+                                                visible: dCell.isMatch && dCell.hasR && Math.abs(dCell.dVal) >= 2.0
+                                                anchors.horizontalCenter: parent.horizontalCenter
+                                                text: (dCell.dVal >= 0 ? "+" : "") + Math.round(dCell.dVal)
+                                                color: dCell.dVal > 0 ? "#FEE2E2" : "#D1FAE5"
+                                                font.family: Theme.fontMono
+                                                font.pixelSize: Math.max(7, Math.min(10, Math.floor(dCell.width * 0.24)))
+                                                font.weight: Font.Bold
+                                            }
+                                        }
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onEntered: hoveredCellIdx = dCell.index
+                                            onClicked: selectedCellIdx = (selectedCellIdx === dCell.index) ? -1 : dCell.index
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // COMPARE MODE: Right Synchronized L vs R Suit-Combo Inspector (hover or click any cell!)
+                Rectangle {
+                    id: cmpInspPanel
+                    visible: isCompare
+                    Layout.preferredWidth: deltaMode ? 400 : 310
+                    Layout.fillHeight: true
+                    radius: 10
+                    color: Theme.bgElevated
+                    border.color: selectedCellIdx >= 0 ? "#38BDF8" : Theme.borderDefault
+                    border.width: 1
+
+                    property int inspectIdx: selectedCellIdx >= 0 ? selectedCellIdx : hoveredCellIdx
+                    property var lCell: (inspectIdx >= 0 && st.left && st.left.cells && inspectIdx < st.left.cells.length) ? st.left.cells[inspectIdx] : null
+                    property var rCell: (inspectIdx >= 0 && st.right && st.right.cells && inspectIdx < st.right.cells.length) ? st.right.cells[inspectIdx] : null
+                    property var lCombos: (inspectIdx >= 0 && st.leftPt !== undefined)
+                                          ? filterComboList(tr.explorerCombosForCellInPot(Number(st.leftPt), inspectIdx), rangeSearchText, st.boardList || []) : []
+                    property var rCombos: (inspectIdx >= 0 && st.rightPt !== undefined)
+                                          ? filterComboList(tr.explorerCombosForCellInPot(Number(st.rightPt), inspectIdx), rangeSearchText, st.boardList || []) : []
+
+                    ColumnLayout {
+                        anchors.fill: parent
+                        anchors.margins: 10
+                        spacing: 6
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 8
+                            Text {
+                                Layout.preferredWidth: implicitWidth
+                                text: cmpInspPanel.rCell ? String(cmpInspPanel.rCell.hand || "—") : "Hover any cell"
+                                color: Theme.textPrimary
+                                font.family: Theme.fontMono; font.pixelSize: 15; font.weight: Font.Black
+                            }
+                            Text {
+                                visible: cmpInspPanel.rCell !== null
+                                Layout.preferredWidth: implicitWidth
+                                property real dAgg: cellAggPct(cmpInspPanel.rCell) - cellAggPct(cmpInspPanel.lCell)
+                                text: "ΔAgg " + (dAgg >= 0 ? "+" : "") + dAgg.toFixed(0) + "%"
+                                color: dAgg > 1 ? "#F87171" : (dAgg < -1 ? "#34D399" : Theme.textMuted)
+                                font.family: Theme.fontMono; font.pixelSize: 11; font.weight: Font.Bold
+                            }
+                            Item { Layout.fillWidth: true }
+                            Rectangle {
+                                visible: selectedCellIdx >= 0
+                                height: 18; width: cmpLockTxt.implicitWidth + 10; radius: 4
+                                color: "#1B3A4B"; border.color: "#38BDF8"; border.width: 1
+                                Text { id: cmpLockTxt; anchors.centerIn: parent; text: "LOCKED ✕"; color: "#7DD3FC"; font.family: Theme.fontMono; font.pixelSize: 8; font.weight: Font.Bold }
+                                MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: selectedCellIdx = -1 }
+                            }
+                        }
+
+                        // L vs R stacked combo cards
+                        Text {
+                            text: "L · " + String((st.left && st.left.potName) ? st.left.potName : "")
+                            color: "#60A5FA"; font.family: Theme.fontMono; font.pixelSize: 10; font.weight: Font.Bold
+                        }
+                        ListView {
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            clip: true
+                            spacing: 4
+                            model: cmpInspPanel.lCombos
+                            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                            delegate: Rectangle {
+                                id: lcDel
+                                required property var modelData
+                                width: ListView.view.width; height: 38; radius: 5
+                                color: Theme.bgCanvas; border.color: "#1E3A5F"; border.width: 1
+                                ColumnLayout {
+                                    anchors.fill: parent; anchors.margins: 4; spacing: 3
+                                    RowLayout {
+                                        Layout.fillWidth: true; spacing: 5
+                                        Row {
+                                            spacing: 2
+                                            Repeater {
+                                                model: lcDel.modelData.combo && lcDel.modelData.combo.length >= 4 ? [lcDel.modelData.combo.substring(0, 2), lcDel.modelData.combo.substring(2, 4)] : []
+                                                Rectangle {
+                                                    width: 22; height: 16; radius: 3; color: "#F5F7FA"
+                                                    Text { anchors.centerIn: parent; text: modelData.charAt(0) + suitSymbol(modelData); color: cardBadgeSuitColor(modelData); font.family: Theme.fontMono; font.pixelSize: 10; font.weight: Font.Black }
+                                                }
+                                            }
+                                        }
+                                        Row {
+                                            spacing: 4
+                                            Repeater {
+                                                model: lcDel.modelData.probs || []
+                                                Text {
+                                                    visible: Number(modelData || 0) >= 2.0
+                                                    text: ((lcDel.modelData.labels && lcDel.modelData.labels[index]) ? lcDel.modelData.labels[index] : "") + " " + Number(modelData || 0).toFixed(0) + "%"
+                                                    color: (lcDel.modelData.colors && lcDel.modelData.colors[index]) ? lcDel.modelData.colors[index] : "#888"
+                                                    font.family: Theme.fontMono; font.pixelSize: 9; font.weight: Font.Bold
+                                                }
+                                            }
+                                        }
+                                        Item { Layout.fillWidth: true }
+                                        Text { visible: Boolean(lcDel.modelData.hasEv); text: Number(lcDel.modelData.bestEv || 0).toFixed(1) + "bb"; color: "#93C5FD"; font.family: Theme.fontMono; font.pixelSize: 9 }
+                                    }
+                                    Rectangle {
+                                        Layout.fillWidth: true; height: 5; radius: 2; color: "#151A22"; clip: true
+                                        Row {
+                                            anchors.fill: parent
+                                            Repeater {
+                                                model: lcDel.modelData.probs || []
+                                                Rectangle { height: parent.height; width: parent.width * Math.max(0, Number(modelData || 0) / 100.0); color: (lcDel.modelData.colors && lcDel.modelData.colors[index]) ? lcDel.modelData.colors[index] : Theme.accent }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Rectangle { Layout.fillWidth: true; height: 1; color: Theme.borderSubtle }
+
+                        Text {
+                            text: "R · " + String((st.right && st.right.potName) ? st.right.potName : "")
+                            color: "#FBBF24"; font.family: Theme.fontMono; font.pixelSize: 10; font.weight: Font.Bold
+                        }
+                        ListView {
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            clip: true
+                            spacing: 4
+                            model: cmpInspPanel.rCombos
+                            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                            delegate: Rectangle {
+                                id: rcDel
+                                required property var modelData
+                                width: ListView.view.width; height: 38; radius: 5
+                                color: Theme.bgCanvas; border.color: "#78350F"; border.width: 1
+                                ColumnLayout {
+                                    anchors.fill: parent; anchors.margins: 4; spacing: 3
+                                    RowLayout {
+                                        Layout.fillWidth: true; spacing: 5
+                                        Row {
+                                            spacing: 2
+                                            Repeater {
+                                                model: rcDel.modelData.combo && rcDel.modelData.combo.length >= 4 ? [rcDel.modelData.combo.substring(0, 2), rcDel.modelData.combo.substring(2, 4)] : []
+                                                Rectangle {
+                                                    width: 22; height: 16; radius: 3; color: "#F5F7FA"
+                                                    Text { anchors.centerIn: parent; text: modelData.charAt(0) + suitSymbol(modelData); color: cardBadgeSuitColor(modelData); font.family: Theme.fontMono; font.pixelSize: 10; font.weight: Font.Black }
+                                                }
+                                            }
+                                        }
+                                        Row {
+                                            spacing: 4
+                                            Repeater {
+                                                model: rcDel.modelData.probs || []
+                                                Text {
+                                                    visible: Number(modelData || 0) >= 2.0
+                                                    text: ((rcDel.modelData.labels && rcDel.modelData.labels[index]) ? rcDel.modelData.labels[index] : "") + " " + Number(modelData || 0).toFixed(0) + "%"
+                                                    color: (rcDel.modelData.colors && rcDel.modelData.colors[index]) ? rcDel.modelData.colors[index] : "#888"
+                                                    font.family: Theme.fontMono; font.pixelSize: 9; font.weight: Font.Bold
+                                                }
+                                            }
+                                        }
+                                        Item { Layout.fillWidth: true }
+                                        Text { visible: Boolean(rcDel.modelData.hasEv); text: Number(rcDel.modelData.bestEv || 0).toFixed(1) + "bb"; color: "#FDE68A"; font.family: Theme.fontMono; font.pixelSize: 9 }
+                                    }
+                                    Rectangle {
+                                        Layout.fillWidth: true; height: 5; radius: 2; color: "#151A22"; clip: true
+                                        Row {
+                                            anchors.fill: parent
+                                            Repeater {
+                                                model: rcDel.modelData.probs || []
+                                                Rectangle { height: parent.height; width: parent.width * Math.max(0, Number(modelData || 0) / 100.0); color: (rcDel.modelData.colors && rcDel.modelData.colors[index]) ? rcDel.modelData.colors[index] : Theme.accent }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
