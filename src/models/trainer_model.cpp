@@ -8691,6 +8691,24 @@ void TrainerModel::advancePlo4PreflopUntilHero() {
         scheduleAutoDealIfNeeded(600);
         return;
       }
+      // Only enter postflop when we have an exact matching solved postflop pack (SRP / 3BP / 4BP).
+      // Limped / Iso / Limp-3B pots do not have dedicated postflop packs yet — finish cleanly after preflop grading!
+      const QString nd_lbl = QString::fromStdString(nd.label);
+      if (nd_lbl.contains(QLatin1String("Limp"), Qt::CaseInsensitive) ||
+          nd_lbl.contains(QLatin1String("Iso"), Qt::CaseInsensitive)) {
+        waiting_for_hero_ = false;
+        hand_finished_ = true;
+        legal_actions_.clear();
+        ++hands_played_;
+        status_banner_ = QString("%1 (pot %2bb) — no postflop solve pack for limp/iso lines (preflop graded)")
+                             .arg(nd_lbl)
+                             .arg(nd.pot, 0, 'f', 1);
+        hand_result_text_ = status_banner_;
+        emit statsChanged();
+        emit stateChanged();
+        scheduleAutoDealIfNeeded(700);
+        return;
+      }
       int target_pt = 6;  // SRP (6bb)
       if (nd.pot >= 40.0f) target_pt = 7;       // 4BP (54bb)
       else if (nd.pot >= 14.0f) target_pt = 5;  // 3BP (18bb)
@@ -9056,58 +9074,34 @@ void TrainerModel::enterPlo4PostflopFromPreflop(int target_pt) {
   plo4_last_transition_ms_ = std::chrono::duration_cast<std::chrono::milliseconds>(
                                  std::chrono::steady_clock::now().time_since_epoch())
                                  .count();
-  auto find_k = [&](const std::array<solver::Card, 4>& target) -> int {
+  auto find_exact_k = [&](const std::array<solver::Card, 4>& target) -> int {
     uint64_t tm = (1ULL << target[0]) | (1ULL << target[1]) | (1ULL << target[2]) | (1ULL << target[3]);
     for (size_t i = 0; i < sol->act_combos.size(); ++i) {
       const auto& c = sol->act_combos[i];
       if (((1ULL << c[0]) | (1ULL << c[1]) | (1ULL << c[2]) | (1ULL << c[3])) == tm) return static_cast<int>(i);
     }
-    // Hand was compacted out of this pot's range (e.g. Monker limp/check hand routed to SRP):
-    // match the closest strategic neighbor in act_combos (exact board-rank hits + flush-suit count + shared cards)!
-    int b_ranks[3] = {solver::card_rank(sol->board[0]), solver::card_rank(sol->board[1]), solver::card_rank(sol->board[2])};
-    int b_suits[4] = {0, 0, 0, 0};
-    for (int k = 0; k < 3; ++k) b_suits[solver::card_suit(sol->board[k])]++;
-    int dom_suit = -1;
-    for (int s = 0; s < 4; ++s) if (b_suits[s] >= 2) dom_suit = s;
-
-    auto sig = [&](const std::array<solver::Card, 4>& h, int (&bhit)[3], int& fcnt, int (&rcnt)[13]) {
-      bhit[0] = bhit[1] = bhit[2] = 0;
-      fcnt = 0;
-      for (int r = 0; r < 13; ++r) rcnt[r] = 0;
-      for (int k = 0; k < 4; ++k) {
-        int rk = solver::card_rank(h[k]);
-        rcnt[rk]++;
-        for (int b = 0; b < 3; ++b) if (rk == b_ranks[b]) bhit[b]++;
-        if (dom_suit >= 0 && solver::card_suit(h[k]) == dom_suit) fcnt++;
-      }
-    };
-    int t_bhit[3], t_fcnt, t_rcnt[13];
-    sig(target, t_bhit, t_fcnt, t_rcnt);
-
-    int best_i = 0, best_score = -1000000;
-    for (size_t i = 0; i < sol->act_combos.size(); ++i) {
-      const auto& c = sol->act_combos[i];
-      int c_bhit[3], c_fcnt, c_rcnt[13];
-      sig(c, c_bhit, c_fcnt, c_rcnt);
-      int sc = 0;
-      for (int b = 0; b < 3; ++b) sc -= 80 * std::abs(c_bhit[b] - t_bhit[b]);
-      if (dom_suit >= 0) {
-        // Never map a non-flush (fcnt < 2) to a made flush (fcnt >= 2) or vice versa!
-        bool t_fl = (t_fcnt >= 2), c_fl = (c_fcnt >= 2);
-        if (t_fl != c_fl) sc -= 200;
-        sc -= 20 * std::abs(c_fcnt - t_fcnt);
-      }
-      for (int r = 0; r < 13; ++r) sc += 15 * std::min(c_rcnt[r], t_rcnt[r]);
-      uint64_t cm = (1ULL << c[0]) | (1ULL << c[1]) | (1ULL << c[2]) | (1ULL << c[3]);
-      sc += 10 * __builtin_popcountll(cm & tm);
-      if (sc > best_score) { best_score = sc; best_i = static_cast<int>(i); }
-    }
-    return best_i;
+    return -1;
   };
 
+  const int hk = find_exact_k(plo4_hero_cards_);
+  const int vk = find_exact_k(plo4_villain_cards_);
+  if (hk < 0 || vk < 0) {
+    status_banner_ = QString("Exact hand not in %1 postflop pack (preflop graded) — dealing next hand...")
+                         .arg(potSpec(target_pt).name);
+    hand_result_text_ = status_banner_;
+    hand_finished_ = true;
+    waiting_for_hero_ = false;
+    legal_actions_.clear();
+    ++hands_played_;
+    emit statsChanged();
+    emit stateChanged();
+    scheduleAutoDealIfNeeded(650);
+    return;
+  }
+
   plo4_cur_ = sol;
-  plo4_hero_k_ = find_k(plo4_hero_cards_);
-  plo4_villain_k_ = find_k(plo4_villain_cards_);
+  plo4_hero_k_ = hk;
+  plo4_villain_k_ = vk;
   plo4_oop_reach_ = sol->oop_w;
   plo4_ip_reach_ = sol->ip_w;
 
