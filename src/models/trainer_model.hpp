@@ -56,6 +56,7 @@ class TrainerModel : public QObject {
   Q_PROPERTY(bool cachedOnly READ cachedOnly WRITE setCachedOnly NOTIFY settingsChanged)
   Q_PROPERTY(bool bufferTurns READ bufferTurns WRITE setBufferTurns NOTIFY settingsChanged)
   Q_PROPERTY(bool rngGrading READ rngGrading WRITE setRngGrading NOTIFY settingsChanged)
+  Q_PROPERTY(bool dualRngMode READ dualRngMode WRITE setDualRngMode NOTIFY settingsChanged)
   Q_PROPERTY(bool autoDeal READ autoDeal WRITE setAutoDeal NOTIFY settingsChanged)
   Q_PROPERTY(bool exploitVillain READ exploitVillain WRITE setExploitVillain NOTIFY settingsChanged)
   Q_PROPERTY(QString exploitSummary READ exploitSummary NOTIFY settingsChanged)
@@ -70,6 +71,7 @@ class TrainerModel : public QObject {
   Q_PROPERTY(QString villainPosLabel READ villainPosLabel NOTIFY stateChanged)
   Q_PROPERTY(bool heroIsBtn READ heroIsBtn NOTIFY stateChanged)
   Q_PROPERTY(int rngValue READ rngValue NOTIFY stateChanged)
+  Q_PROPERTY(int rngSizeValue READ rngSizeValue NOTIFY stateChanged)
   Q_PROPERTY(double heroStreetBet READ heroStreetBet NOTIFY stateChanged)
   Q_PROPERTY(double villainStreetBet READ villainStreetBet NOTIFY stateChanged)
   Q_PROPERTY(QString villainLastAction READ villainLastAction NOTIFY stateChanged)
@@ -143,6 +145,8 @@ class TrainerModel : public QObject {
 
   bool rngGrading() const noexcept { return rng_grading_; }
   void setRngGrading(bool v);
+  bool dualRngMode() const noexcept { return dual_rng_mode_; }
+  void setDualRngMode(bool v);
   bool autoDeal() const noexcept { return auto_deal_; }
   void setAutoDeal(bool v);
   bool exploitVillain() const noexcept { return exploit_villain_; }
@@ -160,6 +164,7 @@ class TrainerModel : public QObject {
   QString villainPosLabel() const { return (hero_player_ == 1) ? QStringLiteral("BB (OOP)") : QStringLiteral("BTN (IP)"); }
   bool heroIsBtn() const noexcept { return hero_player_ == 1; }
   int rngValue() const noexcept { return rng_value_; }
+  int rngSizeValue() const noexcept { return rng_size_value_; }
   double heroStreetBet() const noexcept { return hero_street_bet_; }
   double villainStreetBet() const noexcept { return villain_street_bet_; }
   QString villainLastAction() const { return villain_last_action_; }
@@ -411,6 +416,7 @@ class TrainerModel : public QObject {
   bool cached_only_ = true;
   bool buffer_turns_ = true;
   bool rng_grading_ = true;
+  bool dual_rng_mode_ = false;
   bool auto_deal_ = true;
   bool exploit_villain_ = false;
   OpponentProfile opp_profile_;
@@ -667,6 +673,7 @@ class TrainerModel : public QObject {
   double hero_street_bet_ = 0.0;
   double villain_street_bet_ = 0.0;
   int rng_value_ = 50;
+  int rng_size_value_ = 50;
   QString villain_last_action_;
   QString villain_last_action_color_;
   QString hero_last_action_;

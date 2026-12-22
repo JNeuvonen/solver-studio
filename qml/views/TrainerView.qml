@@ -798,6 +798,29 @@ Item {
 
                 Rectangle {
                     height: 26
+                    width: drLbl.implicitWidth + 14
+                    radius: Theme.radiusSm
+                    color: tr.dualRngMode ? "#3B1E14" : Theme.bgCanvas
+                    border.color: tr.dualRngMode ? "#F97316" : Theme.borderSubtle
+                    border.width: 1
+                    Text {
+                        id: drLbl
+                        anchors.centerIn: parent
+                        text: tr.dualRngMode ? "RNG: Dual (L/R)" : "RNG: Single"
+                        color: tr.dualRngMode ? "#FDBA74" : Theme.textSecondary
+                        font.family: Theme.fontMono
+                        font.pixelSize: 10
+                        font.weight: Font.Bold
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: { root.forceActiveFocus(); tr.dualRngMode = !tr.dualRngMode }
+                    }
+                }
+
+                Rectangle {
+                    height: 26
                     width: btLbl.implicitWidth + 14
                     radius: Theme.radiusSm
                     color: tr.bufferTurns ? "#1B2F4A" : Theme.bgCanvas
@@ -1325,39 +1348,81 @@ Item {
                                 }
                             }
 
-                            // LIVE 0-99 RNG RANDOMIZER ON TABLE
+                            // LIVE 0-99 SINGLE OR DUAL (L=Pass/Agg, R=Sizing) RNG RANDOMIZER ON TABLE
                             Rectangle {
                                 anchors.verticalCenter: parent.verticalCenter
-                                width: 68; height: 68; radius: 12
+                                width: tr.dualRngMode ? 138 : 68
+                                height: 68; radius: 12
                                 color: rngMa.containsMouse ? "#252D3D" : "#181E29"
                                 border.color: tr.waitingForHero ? "#E5A93B" : "#30394A"
                                 border.width: 1.5
 
-                                Column {
+                                Row {
                                     anchors.centerIn: parent
-                                    spacing: 0
-                                    Text {
-                                        anchors.horizontalCenter: parent.horizontalCenter
-                                        text: "RNG"
-                                        color: "#E5A93B"
-                                        font.family: Theme.fontMono
-                                        font.pixelSize: 9
-                                        font.weight: Font.Bold
+                                    spacing: tr.dualRngMode ? 10 : 0
+
+                                    Column {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        spacing: 0
+                                        Text {
+                                            anchors.horizontalCenter: parent.horizontalCenter
+                                            text: tr.dualRngMode ? "ACT" : "RNG"
+                                            color: "#E5A93B"
+                                            font.family: Theme.fontMono
+                                            font.pixelSize: 9
+                                            font.weight: Font.Bold
+                                        }
+                                        Text {
+                                            anchors.horizontalCenter: parent.horizontalCenter
+                                            text: (tr.rngValue < 10 ? "0" : "") + tr.rngValue
+                                            color: "#FFFFFF"
+                                            font.family: Theme.fontMono
+                                            font.pixelSize: 24
+                                            font.weight: Font.Black
+                                        }
+                                        Text {
+                                            anchors.horizontalCenter: parent.horizontalCenter
+                                            text: tr.dualRngMode ? "Pass/Agg" : "[G]"
+                                            color: Theme.textMuted
+                                            font.family: Theme.fontMono
+                                            font.pixelSize: 8
+                                        }
                                     }
-                                    Text {
-                                        anchors.horizontalCenter: parent.horizontalCenter
-                                        text: (tr.rngValue < 10 ? "0" : "") + tr.rngValue
-                                        color: "#FFFFFF"
-                                        font.family: Theme.fontMono
-                                        font.pixelSize: 24
-                                        font.weight: Font.Black
+
+                                    Rectangle {
+                                        visible: tr.dualRngMode
+                                        width: 1; height: 44
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        color: "#30394A"
                                     }
-                                    Text {
-                                        anchors.horizontalCenter: parent.horizontalCenter
-                                        text: "[G]"
-                                        color: Theme.textMuted
-                                        font.family: Theme.fontMono
-                                        font.pixelSize: 8
+
+                                    Column {
+                                        visible: tr.dualRngMode
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        spacing: 0
+                                        Text {
+                                            anchors.horizontalCenter: parent.horizontalCenter
+                                            text: "SIZE"
+                                            color: "#F97316"
+                                            font.family: Theme.fontMono
+                                            font.pixelSize: 9
+                                            font.weight: Font.Bold
+                                        }
+                                        Text {
+                                            anchors.horizontalCenter: parent.horizontalCenter
+                                            text: (tr.rngSizeValue < 10 ? "0" : "") + tr.rngSizeValue
+                                            color: "#FDBA74"
+                                            font.family: Theme.fontMono
+                                            font.pixelSize: 24
+                                            font.weight: Font.Black
+                                        }
+                                        Text {
+                                            anchors.horizontalCenter: parent.horizontalCenter
+                                            text: "[G]"
+                                            color: Theme.textMuted
+                                            font.family: Theme.fontMono
+                                            font.pixelSize: 8
+                                        }
                                     }
                                 }
 

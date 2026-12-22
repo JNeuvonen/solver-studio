@@ -349,6 +349,12 @@ void TrainerModel::setRngGrading(bool v) {
   emit settingsChanged();
 }
 
+void TrainerModel::setDualRngMode(bool v) {
+  if (dual_rng_mode_ == v) return;
+  dual_rng_mode_ = v;
+  emit settingsChanged();
+}
+
 void TrainerModel::setAutoDeal(bool v) {
   if (auto_deal_ == v) return;
   auto_deal_ = v;
@@ -367,6 +373,7 @@ void TrainerModel::setExploitVillain(bool v) {
 void TrainerModel::rerollRng() {
   std::uniform_int_distribution<int> d(0, 99);
   rng_value_ = d(rng_);
+  rng_size_value_ = d(rng_);
   emit stateChanged();
 }
 
@@ -1647,6 +1654,7 @@ void TrainerModel::advancePreflopLoop() {
     if (pn.acting_player == hero_player_) {
       std::uniform_int_distribution<int> rdist(0, 99);
       rng_value_ = rdist(rng_);
+      rng_size_value_ = rdist(rng_);
       waiting_for_hero_ = true;
       legal_actions_.clear();
       int agg_num = 1;
@@ -1803,24 +1811,67 @@ void TrainerModel::takePreflopHeroAction(int actionIndex) {
   }
   const double chosen_p = probs[static_cast<size_t>(actionIndex)];
 
-  // Passive -> Aggressive cumulative RNG mapping (00..99).
+  // Passive -> Aggressive RNG mapping (00..99), supporting Single RNG or Dual RNG (L=Pass/Agg, R=Sizing).
   int rng_target_a = best_a;
   int rng_lo = 0, rng_hi = 99;
   {
     double sum_p = 0.0;
     for (double p : probs) sum_p += std::max(0.0, p);
-    const double target_u = (static_cast<double>(rng_value_) + 0.5) / 100.0;
-    double cum = 0.0;
-    for (int a = 0; a < na; ++a) {
-      double pn_a = (sum_p > 1e-9) ? (std::max(0.0, probs[static_cast<size_t>(a)]) / sum_p) : (1.0 / na);
-      double next_cum = (a == na - 1) ? 1.0 : (cum + pn_a);
-      if (target_u >= cum && target_u <= next_cum && pn_a > 1e-9) {
-        rng_target_a = a;
-        rng_lo = static_cast<int>(std::floor(cum * 100.0));
-        rng_hi = std::max(rng_lo, static_cast<int>(std::ceil(next_cum * 100.0)) - 1);
-        break;
+    const double u_l = (static_cast<double>(rng_value_) + 0.5) / 100.0;
+    const double u_r = (static_cast<double>(rng_size_value_) + 0.5) / 100.0;
+    if (dual_rng_mode_) {
+      double sum_pass = 0.0, sum_agg = 0.0;
+      std::vector<bool> is_agg(static_cast<size_t>(na), false);
+      for (int a = 0; a < na; ++a) {
+        const auto& ak = pn.actions[static_cast<size_t>(a)].kind;
+        is_agg[static_cast<size_t>(a)] = (ak != QStringLiteral("Fold") && ak != QStringLiteral("Call") && ak != QStringLiteral("Check"));
+        double pna = (sum_p > 1e-9) ? (std::max(0.0, probs[static_cast<size_t>(a)]) / sum_p) : (1.0 / na);
+        if (is_agg[static_cast<size_t>(a)]) sum_agg += pna;
+        else sum_pass += pna;
       }
-      cum = next_cum;
+      if (u_l < sum_pass || sum_agg <= 1e-9) {
+        double cum = 0.0;
+        for (int a = 0; a < na; ++a) {
+          if (is_agg[static_cast<size_t>(a)]) continue;
+          double pna = (sum_p > 1e-9) ? (std::max(0.0, probs[static_cast<size_t>(a)]) / sum_p) : (1.0 / na);
+          double nxt = cum + pna;
+          if (u_l >= cum && u_l <= nxt && pna > 1e-9) {
+            rng_target_a = a;
+            rng_lo = static_cast<int>(std::floor(cum * 100.0));
+            rng_hi = std::max(rng_lo, static_cast<int>(std::ceil(nxt * 100.0)) - 1);
+            break;
+          }
+          cum = nxt;
+        }
+      } else {
+        double cum = 0.0;
+        for (int a = 0; a < na; ++a) {
+          if (!is_agg[static_cast<size_t>(a)]) continue;
+          double pna = (sum_p > 1e-9) ? (std::max(0.0, probs[static_cast<size_t>(a)]) / sum_p) : 0.0;
+          double rel = pna / sum_agg;
+          double nxt = cum + rel;
+          if (u_r >= cum && u_r <= nxt + 1e-9 && rel > 1e-9) {
+            rng_target_a = a;
+            rng_lo = static_cast<int>(std::floor(cum * 100.0));
+            rng_hi = std::max(rng_lo, static_cast<int>(std::ceil(nxt * 100.0)) - 1);
+            break;
+          }
+          cum = nxt;
+        }
+      }
+    } else {
+      double cum = 0.0;
+      for (int a = 0; a < na; ++a) {
+        double pn_a = (sum_p > 1e-9) ? (std::max(0.0, probs[static_cast<size_t>(a)]) / sum_p) : (1.0 / na);
+        double next_cum = (a == na - 1) ? 1.0 : (cum + pn_a);
+        if (u_l >= cum && u_l <= next_cum && pn_a > 1e-9) {
+          rng_target_a = a;
+          rng_lo = static_cast<int>(std::floor(cum * 100.0));
+          rng_hi = std::max(rng_lo, static_cast<int>(std::ceil(next_cum * 100.0)) - 1);
+          break;
+        }
+        cum = next_cum;
+      }
     }
   }
   const bool rng_match = (actionIndex == rng_target_a);
@@ -2385,6 +2436,7 @@ void TrainerModel::advanceGameLoop() {
         spot_reached_ = true;
         std::uniform_int_distribution<int> rdist(0, 99);
         rng_value_ = rdist(rng_);
+        rng_size_value_ = rdist(rng_);
         waiting_for_hero_ = true;
         refreshLegalActions();
         emit stateChanged();
@@ -2723,24 +2775,67 @@ void TrainerModel::takeHeroAction(int actionIndex) {
 
   const double chosen_p = probs[static_cast<size_t>(actionIndex)];
 
-  // Passive -> Aggressive cumulative RNG mapping (00..99).
+  // Passive -> Aggressive RNG mapping (00..99), supporting Single RNG or Dual RNG (L=Pass/Agg, R=Sizing).
   int rng_target_a = best_a;
   int rng_lo = 0, rng_hi = 99;
   {
     double sum_p = 0.0;
     for (double p : probs) sum_p += std::max(0.0, p);
-    const double target_u = (static_cast<double>(rng_value_) + 0.5) / 100.0;
-    double cum = 0.0;
-    for (int a = 0; a < na; ++a) {
-      double pn_a = (sum_p > 1e-9) ? (std::max(0.0, probs[static_cast<size_t>(a)]) / sum_p) : (1.0 / na);
-      double next_cum = (a == na - 1) ? 1.0 : (cum + pn_a);
-      if (target_u >= cum && target_u <= next_cum && pn_a > 1e-9) {
-        rng_target_a = a;
-        rng_lo = static_cast<int>(std::floor(cum * 100.0));
-        rng_hi = std::max(rng_lo, static_cast<int>(std::ceil(next_cum * 100.0)) - 1);
-        break;
+    const double u_l = (static_cast<double>(rng_value_) + 0.5) / 100.0;
+    const double u_r = (static_cast<double>(rng_size_value_) + 0.5) / 100.0;
+    if (dual_rng_mode_) {
+      double sum_pass = 0.0, sum_agg = 0.0;
+      std::vector<bool> is_agg(static_cast<size_t>(na), false);
+      for (int a = 0; a < na; ++a) {
+        const auto ak = tree->actions[static_cast<size_t>(node.action_offset + a)].kind;
+        is_agg[static_cast<size_t>(a)] = (ak == solver::ActionInfo::Kind::Bet || ak == solver::ActionInfo::Kind::Raise || ak == solver::ActionInfo::Kind::AllIn);
+        double pna = (sum_p > 1e-9) ? (std::max(0.0, probs[static_cast<size_t>(a)]) / sum_p) : (1.0 / na);
+        if (is_agg[static_cast<size_t>(a)]) sum_agg += pna;
+        else sum_pass += pna;
       }
-      cum = next_cum;
+      if (u_l < sum_pass || sum_agg <= 1e-9) {
+        double cum = 0.0;
+        for (int a = 0; a < na; ++a) {
+          if (is_agg[static_cast<size_t>(a)]) continue;
+          double pna = (sum_p > 1e-9) ? (std::max(0.0, probs[static_cast<size_t>(a)]) / sum_p) : (1.0 / na);
+          double nxt = cum + pna;
+          if (u_l >= cum && u_l <= nxt && pna > 1e-9) {
+            rng_target_a = a;
+            rng_lo = static_cast<int>(std::floor(cum * 100.0));
+            rng_hi = std::max(rng_lo, static_cast<int>(std::ceil(nxt * 100.0)) - 1);
+            break;
+          }
+          cum = nxt;
+        }
+      } else {
+        double cum = 0.0;
+        for (int a = 0; a < na; ++a) {
+          if (!is_agg[static_cast<size_t>(a)]) continue;
+          double pna = (sum_p > 1e-9) ? (std::max(0.0, probs[static_cast<size_t>(a)]) / sum_p) : 0.0;
+          double rel = pna / sum_agg;
+          double nxt = cum + rel;
+          if (u_r >= cum && u_r <= nxt + 1e-9 && rel > 1e-9) {
+            rng_target_a = a;
+            rng_lo = static_cast<int>(std::floor(cum * 100.0));
+            rng_hi = std::max(rng_lo, static_cast<int>(std::ceil(nxt * 100.0)) - 1);
+            break;
+          }
+          cum = nxt;
+        }
+      }
+    } else {
+      double cum = 0.0;
+      for (int a = 0; a < na; ++a) {
+        double pn_a = (sum_p > 1e-9) ? (std::max(0.0, probs[static_cast<size_t>(a)]) / sum_p) : (1.0 / na);
+        double next_cum = (a == na - 1) ? 1.0 : (cum + pn_a);
+        if (u_l >= cum && u_l <= next_cum && pn_a > 1e-9) {
+          rng_target_a = a;
+          rng_lo = static_cast<int>(std::floor(cum * 100.0));
+          rng_hi = std::max(rng_lo, static_cast<int>(std::ceil(next_cum * 100.0)) - 1);
+          break;
+        }
+        cum = next_cum;
+      }
     }
   }
   const bool rng_match = (actionIndex == rng_target_a);
@@ -7002,6 +7097,7 @@ void TrainerModel::advancePlo4UntilHero() {
     if (node.player == hero_player_) {
       std::uniform_int_distribution<int> rdist(0, 99);
       rng_value_ = rdist(rng_);
+      rng_size_value_ = rdist(rng_);
       waiting_for_hero_ = true;
       legal_actions_.clear();
       int agg_num = 1;
@@ -7106,21 +7202,59 @@ void TrainerModel::takePlo4HeroAction(int actionIndex) {
     if (probs[static_cast<size_t>(a)] > max_p) { max_p = probs[static_cast<size_t>(a)]; best_a = a; }
   }
 
-  // Single RNG 00..99 Passive -> Aggressive (2-pass so isRngTarget is 100% exact)
+  // Single or Dual RNG 00..99 Passive -> Aggressive (L=Pass/Agg, R=Sizing)
   int rng_target_a = best_a;
   int rng_lo = 0, rng_hi = 99;
   std::vector<std::pair<int, int>> rng_ranges(static_cast<size_t>(na), {0, -1});
-  double cum = 0.0;
-  for (int a = 0; a < na; ++a) {
-    int lo = static_cast<int>(std::round(cum * 100.0));
-    cum += probs[static_cast<size_t>(a)];
-    int hi = std::min(99, static_cast<int>(std::round(cum * 100.0)) - 1);
-    if (probs[static_cast<size_t>(a)] > 1e-4 && hi >= lo) {
-      rng_ranges[static_cast<size_t>(a)] = {lo, hi};
-      if (rng_value_ >= lo && rng_value_ <= hi) {
-        rng_target_a = a;
-        rng_lo = lo;
-        rng_hi = hi;
+  if (dual_rng_mode_) {
+    double sum_pass = 0.0, sum_agg = 0.0;
+    std::vector<bool> is_agg(static_cast<size_t>(na), false);
+    for (int a = 0; a < na; ++a) {
+      const auto ak = tree->actions[static_cast<size_t>(node.action_offset + a)].kind;
+      is_agg[static_cast<size_t>(a)] = (ak == solver::ActionInfo::Kind::Bet || ak == solver::ActionInfo::Kind::Raise || ak == solver::ActionInfo::Kind::AllIn);
+      if (is_agg[static_cast<size_t>(a)]) sum_agg += probs[static_cast<size_t>(a)];
+      else sum_pass += probs[static_cast<size_t>(a)];
+    }
+    const double u_l = (static_cast<double>(rng_value_) + 0.5) / 100.0;
+    const double u_r = (static_cast<double>(rng_size_value_) + 0.5) / 100.0;
+    double cum_p = 0.0, cum_a = 0.0;
+    for (int a = 0; a < na; ++a) {
+      if (!is_agg[static_cast<size_t>(a)]) {
+        int lo = static_cast<int>(std::round(cum_p * 100.0));
+        cum_p += probs[static_cast<size_t>(a)];
+        int hi = std::min(99, static_cast<int>(std::round(cum_p * 100.0)) - 1);
+        if (probs[static_cast<size_t>(a)] > 1e-4 && hi >= lo) {
+          rng_ranges[static_cast<size_t>(a)] = {lo, hi};
+          if ((u_l < sum_pass || sum_agg <= 1e-9) && rng_value_ >= lo && rng_value_ <= hi) {
+            rng_target_a = a; rng_lo = lo; rng_hi = hi;
+          }
+        }
+      } else if (sum_agg > 1e-9) {
+        double rel = probs[static_cast<size_t>(a)] / sum_agg;
+        int lo = static_cast<int>(std::round(cum_a * 100.0));
+        cum_a += rel;
+        int hi = std::min(99, static_cast<int>(std::round(cum_a * 100.0)) - 1);
+        if (probs[static_cast<size_t>(a)] > 1e-4 && hi >= lo) {
+          rng_ranges[static_cast<size_t>(a)] = {lo, hi};
+          if (u_l >= sum_pass && u_r >= (cum_a - rel) && u_r <= cum_a + 1e-9) {
+            rng_target_a = a; rng_lo = lo; rng_hi = hi;
+          }
+        }
+      }
+    }
+  } else {
+    double cum = 0.0;
+    for (int a = 0; a < na; ++a) {
+      int lo = static_cast<int>(std::round(cum * 100.0));
+      cum += probs[static_cast<size_t>(a)];
+      int hi = std::min(99, static_cast<int>(std::round(cum * 100.0)) - 1);
+      if (probs[static_cast<size_t>(a)] > 1e-4 && hi >= lo) {
+        rng_ranges[static_cast<size_t>(a)] = {lo, hi};
+        if (rng_value_ >= lo && rng_value_ <= hi) {
+          rng_target_a = a;
+          rng_lo = lo;
+          rng_hi = hi;
+        }
       }
     }
   }
@@ -8567,6 +8701,7 @@ void TrainerModel::advancePlo4PreflopUntilHero() {
     if (nd.player == hero_pf_p) {
       std::uniform_int_distribution<int> rdist(0, 99);
       rng_value_ = rdist(rng_);
+      rng_size_value_ = rdist(rng_);
       waiting_for_hero_ = true;
       legal_actions_.clear();
       int agg_num = 1;
@@ -8654,14 +8789,48 @@ void TrainerModel::takePlo4PreflopHeroAction(int actionIndex) {
 
   int rng_target_a = best_a, rng_lo = 0, rng_hi = 99;
   std::vector<std::pair<int, int>> rng_ranges(static_cast<size_t>(na), {0, -1});
-  double cum = 0.0;
-  for (int a = 0; a < na; ++a) {
-    int lo = static_cast<int>(std::round(cum * 100.0));
-    cum += probs[a];
-    int hi = std::min(99, static_cast<int>(std::round(cum * 100.0)) - 1);
-    if (probs[a] > 1e-4 && hi >= lo) {
-      rng_ranges[a] = {lo, hi};
-      if (rng_value_ >= lo && rng_value_ <= hi) { rng_target_a = a; rng_lo = lo; rng_hi = hi; }
+  if (dual_rng_mode_) {
+    double sum_pass = 0.0, sum_agg = 0.0;
+    std::vector<bool> is_agg(static_cast<size_t>(na), false);
+    for (int a = 0; a < na; ++a) {
+      const auto ak = pf_tree.actions[static_cast<size_t>(nd.action_offset + a)].kind;
+      is_agg[static_cast<size_t>(a)] = (ak == solver::PreflopAction::Kind::Raise || ak == solver::PreflopAction::Kind::AllIn);
+      if (is_agg[static_cast<size_t>(a)]) sum_agg += probs[a];
+      else sum_pass += probs[a];
+    }
+    const double u_l = (static_cast<double>(rng_value_) + 0.5) / 100.0;
+    const double u_r = (static_cast<double>(rng_size_value_) + 0.5) / 100.0;
+    double cum_p = 0.0, cum_a = 0.0;
+    for (int a = 0; a < na; ++a) {
+      if (!is_agg[static_cast<size_t>(a)]) {
+        int lo = static_cast<int>(std::round(cum_p * 100.0));
+        cum_p += probs[a];
+        int hi = std::min(99, static_cast<int>(std::round(cum_p * 100.0)) - 1);
+        if (probs[a] > 1e-4 && hi >= lo) {
+          rng_ranges[a] = {lo, hi};
+          if ((u_l < sum_pass || sum_agg <= 1e-9) && rng_value_ >= lo && rng_value_ <= hi) { rng_target_a = a; rng_lo = lo; rng_hi = hi; }
+        }
+      } else if (sum_agg > 1e-9) {
+        double rel = probs[a] / sum_agg;
+        int lo = static_cast<int>(std::round(cum_a * 100.0));
+        cum_a += rel;
+        int hi = std::min(99, static_cast<int>(std::round(cum_a * 100.0)) - 1);
+        if (probs[a] > 1e-4 && hi >= lo) {
+          rng_ranges[a] = {lo, hi};
+          if (u_l >= sum_pass && u_r >= (cum_a - rel) && u_r <= cum_a + 1e-9) { rng_target_a = a; rng_lo = lo; rng_hi = hi; }
+        }
+      }
+    }
+  } else {
+    double cum = 0.0;
+    for (int a = 0; a < na; ++a) {
+      int lo = static_cast<int>(std::round(cum * 100.0));
+      cum += probs[a];
+      int hi = std::min(99, static_cast<int>(std::round(cum * 100.0)) - 1);
+      if (probs[a] > 1e-4 && hi >= lo) {
+        rng_ranges[a] = {lo, hi};
+        if (rng_value_ >= lo && rng_value_ <= hi) { rng_target_a = a; rng_lo = lo; rng_hi = hi; }
+      }
     }
   }
 
