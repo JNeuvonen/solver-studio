@@ -196,6 +196,7 @@ class PreflopAnalyzerModel : public QObject {
 
   void ensureIsoBuilt();
   bool loadNlheJson(const QString& json_path);
+  bool loadMonkerPlo4Dir(const QString& dir_path);
   void rebuildView();
   void rebuildNlheView();
   static QString actionColor(solver::PreflopAction::Kind kind);

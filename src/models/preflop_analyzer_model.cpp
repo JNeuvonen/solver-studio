@@ -239,6 +239,22 @@ void PreflopAnalyzerModel::rescanLibrary() {
     }
   }
 
+  // Register Monker 5k PLO4 Heads-Up ranges as the primary default PLO4 Heads-Up sim
+  {
+    const QString monker_dir = home.filePath(QStringLiteral("monker_5k_plo4_ranges"));
+    if (QFileInfo::exists(QDir(monker_dir).filePath(QStringLiteral("SRP_ip_btn.plorng")))) {
+      LibrarySim sim;
+      sim.format = QStringLiteral("PLO4 Heads-Up");
+      sim.dir_path = monker_dir;
+      sim.load_path = monker_dir;
+      sim.label = QStringLiteral("100bb · Monker 5k");
+      const bool has_limp = QFileInfo::exists(QDir(monker_dir).filePath(QStringLiteral("limp/btn_limp.plorng")));
+      sim.sublabel = has_limp ? QStringLiteral("Limp + 3B/4B/5B") : QStringLiteral("Monker 5k");
+      sim.sort_key = 1;
+      library_sims_.push_back(std::move(sim));
+    }
+  }
+
   std::sort(library_sims_.begin(), library_sims_.end(), [](const LibrarySim& a, const LibrarySim& b) {
     if (a.format != b.format) return a.format < b.format;
     if (a.sort_key != b.sort_key) return a.sort_key < b.sort_key;
@@ -619,6 +635,10 @@ bool PreflopAnalyzerModel::loadCheckpoint(const QString& raw_path) {
   }
   const QFileInfo fi(path);
   if (fi.isDir()) {
+    const QString monker_srp = QDir(fi.absoluteFilePath()).filePath(QStringLiteral("SRP_ip_btn.plorng"));
+    if (QFileInfo::exists(monker_srp)) {
+      return loadMonkerPlo4Dir(fi.absoluteFilePath());
+    }
     const QString nlhe_json = QDir(fi.absoluteFilePath()).filePath(QStringLiteral("all_ranges.json"));
     if (QFileInfo::exists(nlhe_json)) {
       return loadNlheJson(nlhe_json);
@@ -768,6 +788,362 @@ bool PreflopAnalyzerModel::loadCheckpoint(const QString& raw_path) {
   return true;
 }
 
+bool PreflopAnalyzerModel::loadMonkerPlo4Dir(const QString& dir_path) {
+  auto load_rng = [](const std::string& p, std::vector<float>& out) -> bool {
+    std::ifstream ifs(p, std::ios::binary);
+    if (!ifs) return false;
+    uint32_t magic = 0, cnt = 0;
+    ifs.read(reinterpret_cast<char*>(&magic), 4);
+    ifs.read(reinterpret_cast<char*>(&cnt), 4);
+    if (!ifs || magic != 0x504C4F34u || cnt != 270725u) return false;
+    out.resize(cnt);
+    ifs.read(reinterpret_cast<char*>(out.data()), static_cast<std::streamsize>(cnt * 4));
+    return static_cast<bool>(ifs);
+  };
+
+  const std::string base = (dir_path.endsWith('/') ? dir_path : (dir_path + '/')).toStdString();
+  std::vector<float> srp_ip, srp_oop, tbp_oop, tbp_ip, fbp_ip, fbp_oop;
+  if (!load_rng(base + "SRP_ip_btn.plorng", srp_ip) ||
+      !load_rng(base + "SRP_oop_bb.plorng", srp_oop) ||
+      !load_rng(base + "3BP_oop_bb.plorng", tbp_oop) ||
+      !load_rng(base + "3BP_ip_btn.plorng", tbp_ip) ||
+      !load_rng(base + "4BP_ip_btn.plorng", fbp_ip) ||
+      !load_rng(base + "4BP_oop_bb.plorng", fbp_oop)) {
+    status_text_ = QStringLiteral("Missing Monker 5k .plorng files in: ") + dir_path;
+    emit dataChanged();
+    return false;
+  }
+
+  ensureIsoBuilt();
+  const int C = solver::kNumPlo4CanonicalHands;
+
+  std::vector<int> c_cnt(C, 0);
+  for (int i = 0; i < 270725; ++i) c_cnt[iso_.combo_to_canon[static_cast<size_t>(i)]]++;
+  auto avg_to_canon = [&](const std::vector<float>& src) {
+    std::vector<double> out(C, 0.0);
+    if (src.size() != 270725u) return out;
+    for (int i = 0; i < 270725; ++i) out[iso_.combo_to_canon[static_cast<size_t>(i)]] += src[static_cast<size_t>(i)];
+    for (int h = 0; h < C; ++h) if (c_cnt[h] > 0) out[h] /= static_cast<double>(c_cnt[h]);
+    return out;
+  };
+
+  auto c_open = avg_to_canon(srp_ip);
+  auto c_flat = avg_to_canon(srp_oop);
+  auto c_3b = avg_to_canon(tbp_oop);
+  auto c_c3b = avg_to_canon(tbp_ip);
+  auto c_4b = avg_to_canon(fbp_ip);
+  auto c_c4b = avg_to_canon(fbp_oop);
+
+  solver::PreflopTreeConfig mcfg;
+  mcfg.sb = 0.5f;
+  mcfg.bb = 1.0f;
+  mcfg.effective_stack = 100.0f;
+  mcfg.open_size = 3.0f;
+  mcfg.allow_limp = true;
+  mcfg.rake_rate = 0.0f;
+  mcfg.rake_cap = 0.0f;
+  tree_ = solver::PreflopGameTree::build_hu_plo4(mcfg);
+
+  const std::string lbase = base + "limp/";
+  std::vector<float> r_limp, r_bb_chk, r_iso_f, r_iso_c, r_iso_3b;
+  std::vector<float> r_l3b_f, r_l3b_c, r_l3b_4b, r_l4b_f, r_l4b_c, r_l4b_5b, r_l5b_f, r_l5b_6b;
+  const bool has_limp =
+      load_rng(lbase + "btn_limp.plorng", r_limp) &&
+      load_rng(lbase + "bb_check_vs_limp.plorng", r_bb_chk) &&
+      load_rng(lbase + "btn_limp_iso_fold_vs_iso.plorng", r_iso_f) &&
+      load_rng(lbase + "btn_limp_iso_call.plorng", r_iso_c) &&
+      load_rng(lbase + "btn_limp_iso_3b.plorng", r_iso_3b) &&
+      load_rng(lbase + "btn_limp_iso_3b_fold_on_btn.plorng", r_l3b_f) &&
+      load_rng(lbase + "btn_limp_iso_3b_flat.plorng", r_l3b_c) &&
+      load_rng(lbase + "btn_limp_iso_3b_4b.plorng", r_l3b_4b) &&
+      load_rng(lbase + "btn_limp_iso_3b_4b_fold.plorng", r_l4b_f) &&
+      load_rng(lbase + "btn_limp_iso_3b_4b_flat.plorng", r_l4b_c) &&
+      load_rng(lbase + "btn_limp_iso_3b_4b_5b.plorng", r_l4b_5b) &&
+      load_rng(lbase + "btn_limp_iso_3b_4b_5b_fold.plorng", r_l5b_f) &&
+      load_rng(lbase + "btn_limp_iso_3b_4b_5b_6b.plorng", r_l5b_6b);
+
+  int32_t n_bb_vs_limp = -1, n_btn_vs_iso = -1, n_bb_l3b = -1, n_btn_l4b = -1, n_bb_l5b = -1;
+  for (size_t i = 0; i < tree_.nodes.size(); ++i) {
+    if (tree_.nodes[i].label == "BB_vs_Limp") n_bb_vs_limp = static_cast<int32_t>(i);
+    if (tree_.nodes[i].label == "BTN_vs_Iso") n_btn_vs_iso = static_cast<int32_t>(i);
+  }
+  if (has_limp && n_btn_vs_iso >= 0) {
+    auto add_nd = [&](solver::PreflopNodeType tp, uint8_t pl, int32_t par, float inv0, float inv1, const char* lbl) {
+      solver::PreflopNode nd;
+      nd.type = tp;
+      nd.player = pl;
+      nd.parent = par;
+      nd.invested[0] = inv0;
+      nd.invested[1] = inv1;
+      nd.pot = inv0 + inv1;
+      nd.label = lbl;
+      int32_t id = static_cast<int32_t>(tree_.nodes.size());
+      tree_.nodes.push_back(nd);
+      return id;
+    };
+    auto set_acts = [&](int32_t nid, const std::vector<solver::PreflopAction>& acts) {
+      tree_.nodes[static_cast<size_t>(nid)].action_offset = static_cast<int32_t>(tree_.actions.size());
+      tree_.nodes[static_cast<size_t>(nid)].num_actions = static_cast<uint8_t>(acts.size());
+      for (const auto& a : acts) tree_.actions.push_back(a);
+    };
+
+    n_bb_l3b = add_nd(solver::PreflopNodeType::Action, 1, n_btn_vs_iso, 9.0f, 3.0f, "BB_vs_Limp3B");
+    int32_t n_l3b_fold = add_nd(solver::PreflopNodeType::Fold, 0, n_bb_l3b, 9.0f, 3.0f, "BB_Fold_Limp3B");
+    int32_t n_l3b_call = add_nd(solver::PreflopNodeType::PostflopEntry, 0, n_bb_l3b, 9.0f, 9.0f, "Limp_3BP");
+    n_btn_l4b = add_nd(solver::PreflopNodeType::Action, 0, n_bb_l3b, 9.0f, 27.0f, "BTN_vs_Limp4B");
+    set_acts(n_bb_l3b, {
+        {solver::PreflopAction::Kind::Fold, 3.0f, n_l3b_fold},
+        {solver::PreflopAction::Kind::Call, 9.0f, n_l3b_call},
+        {solver::PreflopAction::Kind::Raise, 27.0f, n_btn_l4b},
+    });
+
+    int32_t n_l4b_fold = add_nd(solver::PreflopNodeType::Fold, 1, n_btn_l4b, 9.0f, 27.0f, "BTN_Fold_Limp4B");
+    int32_t n_l4b_call = add_nd(solver::PreflopNodeType::PostflopEntry, 0, n_btn_l4b, 27.0f, 27.0f, "Limp_4BP");
+    n_bb_l5b = add_nd(solver::PreflopNodeType::Action, 1, n_btn_l4b, 81.0f, 27.0f, "BB_vs_Limp5B");
+    set_acts(n_btn_l4b, {
+        {solver::PreflopAction::Kind::Fold, 9.0f, n_l4b_fold},
+        {solver::PreflopAction::Kind::Call, 27.0f, n_l4b_call},
+        {solver::PreflopAction::Kind::Raise, 81.0f, n_bb_l5b},
+    });
+
+    int32_t n_l5b_fold = add_nd(solver::PreflopNodeType::Fold, 0, n_bb_l5b, 81.0f, 27.0f, "BB_Fold_Limp5B");
+    int32_t n_l5b_jam = add_nd(solver::PreflopNodeType::AllInShowdown, 0, n_bb_l5b, 100.0f, 100.0f, "Limp_AllIn");
+    set_acts(n_bb_l5b, {
+        {solver::PreflopAction::Kind::Fold, 27.0f, n_l5b_fold},
+        {solver::PreflopAction::Kind::AllIn, 100.0f, n_l5b_jam},
+    });
+
+    const auto old_iso = tree_.nodes[static_cast<size_t>(n_btn_vs_iso)];
+    int32_t iso_fold_ch = tree_.actions[static_cast<size_t>(old_iso.action_offset + 0)].child;
+    int32_t iso_call_ch = tree_.actions[static_cast<size_t>(old_iso.action_offset + 1)].child;
+    set_acts(n_btn_vs_iso, {
+        {solver::PreflopAction::Kind::Fold, 1.0f, iso_fold_ch},
+        {solver::PreflopAction::Kind::Call, 3.0f, iso_call_ch},
+        {solver::PreflopAction::Kind::Raise, 9.0f, n_bb_l3b},
+    });
+
+    tree_.action_nodes.clear();
+    tree_.node_edge_offset.clear();
+    tree_.total_action_edges = 0;
+    for (size_t i = 0; i < tree_.nodes.size(); ++i) {
+      auto& nd = tree_.nodes[i];
+      if (nd.type == solver::PreflopNodeType::Action) {
+        nd.action_node_id = static_cast<int32_t>(tree_.action_nodes.size());
+        tree_.action_nodes.push_back(static_cast<int32_t>(i));
+        tree_.node_edge_offset.push_back(tree_.total_action_edges);
+        tree_.total_action_edges += nd.num_actions;
+      } else {
+        nd.action_node_id = -1;
+      }
+    }
+  }
+
+  auto c_limp = avg_to_canon(r_limp);
+  auto c_bb_chk = avg_to_canon(r_bb_chk);
+  auto c_iso_f = avg_to_canon(r_iso_f);
+  auto c_iso_c = avg_to_canon(r_iso_c);
+  auto c_iso_3b = avg_to_canon(r_iso_3b);
+  auto c_l3b_f = avg_to_canon(r_l3b_f);
+  auto c_l3b_c = avg_to_canon(r_l3b_c);
+  auto c_l3b_4b = avg_to_canon(r_l3b_4b);
+  auto c_l4b_f = avg_to_canon(r_l4b_f);
+  auto c_l4b_c = avg_to_canon(r_l4b_c);
+  auto c_l4b_5b = avg_to_canon(r_l4b_5b);
+  auto c_l5b_f = avg_to_canon(r_l5b_f);
+  auto c_l5b_6b = avg_to_canon(r_l5b_6b);
+
+  avg_strat_.assign(static_cast<size_t>(tree_.total_action_edges) * C, 0.0f);
+  auto find_raise_child = [&](int32_t nid) -> int32_t {
+    const auto& nd = tree_.nodes[static_cast<size_t>(nid)];
+    for (int a = 0; a < nd.num_actions; ++a) {
+      const auto& act = tree_.actions[static_cast<size_t>(nd.action_offset + a)];
+      if (act.kind == solver::PreflopAction::Kind::Raise) return act.child;
+    }
+    return -1;
+  };
+  auto set_node = [&](int32_t nid, auto fn) {
+    if (nid < 0 || nid >= static_cast<int32_t>(tree_.nodes.size())) return;
+    int aid = tree_.nodes[static_cast<size_t>(nid)].action_node_id;
+    if (aid < 0) return;
+    const auto& nd = tree_.nodes[static_cast<size_t>(nid)];
+    const size_t base_off = static_cast<size_t>(tree_.node_edge_offset[static_cast<size_t>(aid)]) * C;
+    for (int h = 0; h < C; ++h) {
+      std::array<float, 4> p{};
+      fn(h, nd, p);
+      float s = 0.0f;
+      for (int a = 0; a < nd.num_actions; ++a) { p[a] = std::max(0.0f, p[a]); s += p[a]; }
+      for (int a = 0; a < nd.num_actions; ++a) {
+        avg_strat_[base_off + static_cast<size_t>(a) * C + h] =
+            (s > 1e-9f) ? (p[a] / s) : (1.0f / static_cast<float>(nd.num_actions));
+      }
+    }
+  };
+
+  int32_t n0 = 0;
+  int32_t n1 = find_raise_child(n0);
+  int32_t n2 = (n1 >= 0) ? find_raise_child(n1) : -1;
+  int32_t n3 = (n2 >= 0) ? find_raise_child(n2) : -1;
+  int32_t n4 = -1;
+  if (n3 >= 0) {
+    const auto& nd3 = tree_.nodes[static_cast<size_t>(n3)];
+    for (int a = 0; a < nd3.num_actions; ++a) {
+      const auto& act = tree_.actions[static_cast<size_t>(nd3.action_offset + a)];
+      if (act.kind == solver::PreflopAction::Kind::AllIn) { n4 = act.child; break; }
+    }
+  }
+
+  set_node(n0, [&](int h, const solver::PreflopNode& nd, std::array<float, 4>& p) {
+    float op = static_cast<float>(std::clamp(c_open[h], 0.0, 1.0));
+    float lp = has_limp ? static_cast<float>(std::clamp(c_limp[h], 0.0, 1.0)) : 0.0f;
+    if (op + lp > 1.0f) { float s = op + lp; op /= s; lp /= s; }
+    float fl = std::max(0.0f, 1.0f - op - lp);
+    for (int a = 0; a < nd.num_actions; ++a) {
+      auto k = tree_.actions[static_cast<size_t>(nd.action_offset + a)].kind;
+      if (k == solver::PreflopAction::Kind::Raise) p[a] = op;
+      else if (k == solver::PreflopAction::Kind::Call) p[a] = lp;
+      else p[a] = fl;
+    }
+  });
+  set_node(n1, [&](int h, const solver::PreflopNode& nd, std::array<float, 4>& p) {
+    float cl = static_cast<float>(std::clamp(c_flat[h], 0.0, 1.0));
+    float r3 = static_cast<float>(std::clamp(c_3b[h], 0.0, 1.0));
+    float fl = std::max(0.0f, 1.0f - cl - r3);
+    for (int a = 0; a < nd.num_actions; ++a) {
+      auto k = tree_.actions[static_cast<size_t>(nd.action_offset + a)].kind;
+      if (k == solver::PreflopAction::Kind::Fold) p[a] = fl;
+      else if (k == solver::PreflopAction::Kind::Call) p[a] = cl;
+      else p[a] = r3;
+    }
+  });
+  set_node(n2, [&](int h, const solver::PreflopNode& nd, std::array<float, 4>& p) {
+    double op = std::max(1e-6, c_open[h]);
+    float cl = static_cast<float>(std::clamp(c_c3b[h] / op, 0.0, 1.0));
+    float r4 = static_cast<float>(std::clamp(c_4b[h] / op, 0.0, 1.0));
+    if (cl + r4 > 1.0f) { float s = cl + r4; cl /= s; r4 /= s; }
+    float fl = std::max(0.0f, 1.0f - cl - r4);
+    for (int a = 0; a < nd.num_actions; ++a) {
+      auto k = tree_.actions[static_cast<size_t>(nd.action_offset + a)].kind;
+      if (k == solver::PreflopAction::Kind::Fold) p[a] = fl;
+      else if (k == solver::PreflopAction::Kind::Call) p[a] = cl;
+      else p[a] = r4;
+    }
+  });
+  set_node(n3, [&](int h, const solver::PreflopNode& nd, std::array<float, 4>& p) {
+    double r3 = std::max(1e-6, c_3b[h]);
+    float cl = static_cast<float>(std::clamp(c_c4b[h] / r3, 0.0, 1.0));
+    float fl = std::max(0.0f, 1.0f - cl);
+    for (int a = 0; a < nd.num_actions; ++a) {
+      auto k = tree_.actions[static_cast<size_t>(nd.action_offset + a)].kind;
+      if (k == solver::PreflopAction::Kind::Call) p[a] = cl;
+      else if (k == solver::PreflopAction::Kind::Fold) p[a] = fl;
+      else p[a] = 0.0f;
+    }
+  });
+  set_node(n4, [&](int /*h*/, const solver::PreflopNode& nd, std::array<float, 4>& p) {
+    for (int a = 0; a < nd.num_actions; ++a) {
+      auto k = tree_.actions[static_cast<size_t>(nd.action_offset + a)].kind;
+      p[a] = (k == solver::PreflopAction::Kind::Call) ? 0.80f : 0.20f;
+    }
+  });
+  if (has_limp) {
+    set_node(n_bb_vs_limp, [&](int h, const solver::PreflopNode& nd, std::array<float, 4>& p) {
+      float ck = static_cast<float>(std::clamp(c_bb_chk[h], 0.0, 1.0));
+      float iso = std::max(0.0f, 1.0f - ck);
+      for (int a = 0; a < nd.num_actions; ++a) {
+        auto k = tree_.actions[static_cast<size_t>(nd.action_offset + a)].kind;
+        p[a] = (k == solver::PreflopAction::Kind::Check) ? ck : iso;
+      }
+    });
+    set_node(n_btn_vs_iso, [&](int h, const solver::PreflopNode& nd, std::array<float, 4>& p) {
+      double tot = c_iso_f[h] + c_iso_c[h] + c_iso_3b[h];
+      float fl = (tot > 1e-6) ? static_cast<float>(c_iso_f[h] / tot) : 0.1f;
+      float cl = (tot > 1e-6) ? static_cast<float>(c_iso_c[h] / tot) : 0.85f;
+      float r3 = (tot > 1e-6) ? static_cast<float>(c_iso_3b[h] / tot) : 0.05f;
+      for (int a = 0; a < nd.num_actions; ++a) {
+        auto k = tree_.actions[static_cast<size_t>(nd.action_offset + a)].kind;
+        if (k == solver::PreflopAction::Kind::Fold) p[a] = fl;
+        else if (k == solver::PreflopAction::Kind::Call) p[a] = cl;
+        else p[a] = r3;
+      }
+    });
+    set_node(n_bb_l3b, [&](int h, const solver::PreflopNode& nd, std::array<float, 4>& p) {
+      double tot = c_l3b_f[h] + c_l3b_c[h] + c_l3b_4b[h];
+      float fl = (tot > 1e-6) ? static_cast<float>(c_l3b_f[h] / tot) : 0.25f;
+      float cl = (tot > 1e-6) ? static_cast<float>(c_l3b_c[h] / tot) : 0.65f;
+      float r4 = (tot > 1e-6) ? static_cast<float>(c_l3b_4b[h] / tot) : 0.10f;
+      for (int a = 0; a < nd.num_actions; ++a) {
+        auto k = tree_.actions[static_cast<size_t>(nd.action_offset + a)].kind;
+        if (k == solver::PreflopAction::Kind::Fold) p[a] = fl;
+        else if (k == solver::PreflopAction::Kind::Call) p[a] = cl;
+        else p[a] = r4;
+      }
+    });
+    set_node(n_btn_l4b, [&](int h, const solver::PreflopNode& nd, std::array<float, 4>& p) {
+      double tot = c_l4b_f[h] + c_l4b_c[h] + c_l4b_5b[h];
+      float fl = (tot > 1e-6) ? static_cast<float>(c_l4b_f[h] / tot) : 0.4f;
+      float cl = (tot > 1e-6) ? static_cast<float>(c_l4b_c[h] / tot) : 0.4f;
+      float r5 = (tot > 1e-6) ? static_cast<float>(c_l4b_5b[h] / tot) : 0.2f;
+      for (int a = 0; a < nd.num_actions; ++a) {
+        auto k = tree_.actions[static_cast<size_t>(nd.action_offset + a)].kind;
+        if (k == solver::PreflopAction::Kind::Fold) p[a] = fl;
+        else if (k == solver::PreflopAction::Kind::Call) p[a] = cl;
+        else p[a] = r5;
+      }
+    });
+    set_node(n_bb_l5b, [&](int h, const solver::PreflopNode& nd, std::array<float, 4>& p) {
+      double tot = c_l5b_f[h] + c_l5b_6b[h];
+      float fl = (tot > 1e-6) ? static_cast<float>(c_l5b_f[h] / tot) : 0.2f;
+      float j6 = (tot > 1e-6) ? static_cast<float>(c_l5b_6b[h] / tot) : 0.8f;
+      for (int a = 0; a < nd.num_actions; ++a) {
+        auto k = tree_.actions[static_cast<size_t>(nd.action_offset + a)].kind;
+        p[a] = (k == solver::PreflopAction::Kind::Fold) ? fl : j6;
+      }
+    });
+  }
+
+  cur_strat_ = avg_strat_;
+
+  const int N = static_cast<int>(tree_.nodes.size());
+  node_reach_0_.assign(static_cast<size_t>(N), std::vector<float>(C, 0.0f));
+  node_reach_1_.assign(static_cast<size_t>(N), std::vector<float>(C, 0.0f));
+  std::fill(node_reach_0_[0].begin(), node_reach_0_[0].end(), 1.0f);
+  std::fill(node_reach_1_[0].begin(), node_reach_1_[0].end(), 1.0f);
+  for (size_t aid = 0; aid < tree_.action_nodes.size(); ++aid) {
+    int32_t nid = tree_.action_nodes[aid];
+    const auto& node = tree_.nodes[static_cast<size_t>(nid)];
+    int off = tree_.node_edge_offset[aid];
+    for (int a = 0; a < node.num_actions; ++a) {
+      int32_t ch = tree_.actions[static_cast<size_t>(node.action_offset + a)].child;
+      const float* sp = &avg_strat_[static_cast<size_t>(off + a) * C];
+      for (int c = 0; c < C; ++c) {
+        node_reach_0_[static_cast<size_t>(ch)][c] =
+            node_reach_0_[static_cast<size_t>(nid)][c] * ((node.player == 0) ? sp[c] : 1.0f);
+        node_reach_1_[static_cast<size_t>(ch)][c] =
+            node_reach_1_[static_cast<size_t>(nid)][c] * ((node.player == 1) ? sp[c] : 1.0f);
+      }
+    }
+  }
+
+  loaded_ = true;
+  is_nlhe_ = false;
+  is_multiway_ = false;
+  nlhe_nodes_.clear();
+  nlhe_matrix_cells_.clear();
+  tree_path_.clear();
+  file_path_ = dir_path;
+  active_sim_dir_ = dir_path;
+  selected_format_ = QStringLiteral("PLO4 Heads-Up");
+  iter_ = 5000;
+  selected_node_ = 0;
+  status_text_ = QString("Loaded Monker 5k HU PLO4 · %1 decision nodes · 16,432 canonical hands")
+                     .arg(tree_.action_nodes.size());
+
+  emit dataChanged();
+  emit libraryChanged();
+  rebuildView();
+  return true;
+}
+
 void PreflopAnalyzerModel::inferNlheTreeLinks() {
   // Check if JSON already provided explicit child indices
   bool has_any = false;
@@ -891,7 +1267,42 @@ void PreflopAnalyzerModel::inferNlheTreeLinks() {
 
 void PreflopAnalyzerModel::rebuildBreadcrumbs() {
   tree_breadcrumbs_.clear();
-  if (!loaded_ || !is_nlhe_ || nlhe_nodes_.empty()) return;
+  if (!loaded_) return;
+  if (!is_nlhe_) {
+    if (tree_.action_nodes.empty()) return;
+    for (size_t i = 0; i < tree_path_.size(); ++i) {
+      const int aid = tree_path_[i].node_idx;
+      const int aidx = tree_path_[i].action_idx;
+      if (aid < 0 || aid >= static_cast<int>(tree_.action_nodes.size())) continue;
+      const auto& nd = tree_.nodes[static_cast<size_t>(tree_.action_nodes[static_cast<size_t>(aid)])];
+      QVariantMap cm;
+      cm["crumbIndex"] = static_cast<int>(i);
+      cm["nodeIndex"] = aid;
+      cm["seat"] = (nd.player == 0) ? QStringLiteral("BTN") : QStringLiteral("BB");
+      if (aidx >= 0 && aidx < nd.num_actions) {
+        const auto& act = tree_.actions[static_cast<size_t>(nd.action_offset + aidx)];
+        cm["actionLabel"] = QString::fromStdString(tree_.action_label(act));
+        cm["actionColor"] = actionColor(act.kind);
+      } else {
+        cm["actionLabel"] = QString::fromStdString(nd.label).replace('_', ' ');
+        cm["actionColor"] = QStringLiteral("#4A6FA5");
+      }
+      cm["isCurrent"] = false;
+      tree_breadcrumbs_.push_back(cm);
+    }
+    const int cur = std::clamp(selected_node_, 0, static_cast<int>(tree_.action_nodes.size()) - 1);
+    const auto& cnd = tree_.nodes[static_cast<size_t>(tree_.action_nodes[static_cast<size_t>(cur)])];
+    QVariantMap cur_m;
+    cur_m["crumbIndex"] = static_cast<int>(tree_path_.size());
+    cur_m["nodeIndex"] = cur;
+    cur_m["seat"] = (cnd.player == 0) ? QStringLiteral("BTN") : QStringLiteral("BB");
+    cur_m["actionLabel"] = QString::fromStdString(cnd.label).replace('_', ' ');
+    cur_m["actionColor"] = QStringLiteral("#3B82F6");
+    cur_m["isCurrent"] = true;
+    tree_breadcrumbs_.push_back(cur_m);
+    return;
+  }
+  if (nlhe_nodes_.empty()) return;
 
   for (size_t i = 0; i < tree_path_.size(); ++i) {
     const int nidx = tree_path_[i].node_idx;
@@ -925,7 +1336,22 @@ void PreflopAnalyzerModel::rebuildBreadcrumbs() {
 }
 
 void PreflopAnalyzerModel::takeTreeAction(int actionIdx) {
-  if (!loaded_ || !is_nlhe_ || nlhe_nodes_.empty()) return;
+  if (!loaded_) return;
+  if (!is_nlhe_) {
+    if (tree_.action_nodes.empty()) return;
+    const int cur = std::clamp(selected_node_, 0, static_cast<int>(tree_.action_nodes.size()) - 1);
+    const auto& nd = tree_.nodes[static_cast<size_t>(tree_.action_nodes[static_cast<size_t>(cur)])];
+    if (actionIdx < 0 || actionIdx >= nd.num_actions) return;
+    const int32_t child_nid = tree_.actions[static_cast<size_t>(nd.action_offset + actionIdx)].child;
+    if (child_nid < 0 || child_nid >= static_cast<int32_t>(tree_.nodes.size())) return;
+    const int child_aid = tree_.nodes[static_cast<size_t>(child_nid)].action_node_id;
+    if (child_aid < 0) return;
+    tree_path_.push_back({cur, actionIdx});
+    selected_node_ = child_aid;
+    rebuildView();
+    return;
+  }
+  if (nlhe_nodes_.empty()) return;
   const int cur = std::clamp(selected_node_, 0, static_cast<int>(nlhe_nodes_.size()) - 1);
   const auto& nd = nlhe_nodes_[static_cast<size_t>(cur)];
   if (actionIdx < 0 || actionIdx >= static_cast<int>(nd.actions.size())) return;
@@ -1370,16 +1796,29 @@ void PreflopAnalyzerModel::rebuildView() {
 
   current_actions_.clear();
   for (int a = 0; a < na; ++a) {
+    const auto& act = tree_.actions[static_cast<size_t>(node.action_offset + a)];
+    const int child_aid = (act.child >= 0 && act.child < static_cast<int32_t>(tree_.nodes.size()))
+                              ? tree_.nodes[static_cast<size_t>(act.child)].action_node_id
+                              : -1;
     QVariantMap am;
     am["actionIdx"] = a;
     am["label"] = act_labels[a];
     am["color"] = act_colors[a];
     am["pct"] = (tot_reach_combos > 1e-9) ? (100.0 * tot_act[static_cast<size_t>(a)] / tot_reach_combos) : 0.0;
-    am["childIndex"] = -1;
-    am["terminalHint"] = QString();
+    am["childIndex"] = child_aid;
+    if (child_aid >= 0) {
+      const auto& cnd = tree_.nodes[static_cast<size_t>(act.child)];
+      am["terminalHint"] = QStringLiteral("→ ") + ((cnd.player == 0) ? QStringLiteral("BTN") : QStringLiteral("BB"));
+    } else if (act.kind == solver::PreflopAction::Kind::Fold) {
+      am["terminalHint"] = QStringLiteral("End");
+    } else if (act.kind == solver::PreflopAction::Kind::AllIn) {
+      am["terminalHint"] = QStringLiteral("Showdown");
+    } else {
+      am["terminalHint"] = QStringLiteral("Flop");
+    }
     current_actions_.push_back(am);
   }
-  tree_breadcrumbs_.clear();
+  rebuildBreadcrumbs();
 
   category_rows_.clear();
   for (int k = 0; k < 11; ++k) {
