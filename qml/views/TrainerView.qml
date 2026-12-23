@@ -1917,7 +1917,10 @@ Item {
             // RIGHT PANEL: Session Scoreboard + Decision Log
             // =================================================================
             Rectangle {
-                Layout.preferredWidth: 320
+                id: rightSidebar
+                property bool nodeEvExpanded: false
+                property bool mistakesOnlyLog: false
+                Layout.preferredWidth: 356
                 Layout.fillHeight: true
                 radius: Theme.radiusLg
                 color: Theme.bgSurface
@@ -1926,8 +1929,8 @@ Item {
 
                 ColumnLayout {
                     anchors.fill: parent
-                    anchors.margins: 14
-                    spacing: 10
+                    anchors.margins: 12
+                    spacing: 8
 
                     RowLayout {
                         Layout.fillWidth: true
@@ -1974,8 +1977,8 @@ Item {
                     GridLayout {
                         Layout.fillWidth: true
                         columns: 2
-                        columnSpacing: 8
-                        rowSpacing: 8
+                        columnSpacing: 6
+                        rowSpacing: 6
                         Repeater {
                             model: [
                                 { k: "ACCURACY", v: tr.decisionsGraded > 0 ? (tr.accuracyPct.toFixed(1) + "%") : "—", c: Theme.positive },
@@ -1985,12 +1988,12 @@ Item {
                             ]
                             Rectangle {
                                 Layout.fillWidth: true
-                                height: 52
+                                height: 42
                                 radius: Theme.radiusMd
                                 color: Theme.bgElevated
                                 Column {
                                     anchors.centerIn: parent
-                                    spacing: 2
+                                    spacing: 1
                                     Text {
                                         anchors.horizontalCenter: parent.horizontalCenter
                                         text: modelData.k
@@ -2003,7 +2006,7 @@ Item {
                                         text: modelData.v
                                         color: modelData.c
                                         font.family: Theme.fontMono
-                                        font.pixelSize: 16
+                                        font.pixelSize: 14
                                         font.weight: Font.Bold
                                     }
                                 }
@@ -2011,260 +2014,341 @@ Item {
                         }
                     }
 
-                    // Per-Node EV Loss Breakdown (scoped to active training mode)
+                    // Collapsible Per-Node EV Loss / Leaks Breakdown (minimized by default so Recent Decisions has room!)
                     Rectangle {
                         Layout.fillWidth: true
                         visible: tr.nodeEvStats && tr.nodeEvStats.length > 0
-                        implicitHeight: nodeEvCol.implicitHeight + 16
+                        Layout.preferredHeight: rightSidebar.nodeEvExpanded ? Math.min(200, nodeEvCol.implicitHeight + 14) : 28
                         radius: Theme.radiusMd
                         color: Theme.bgElevated
-                        border.color: Theme.borderSubtle
+                        border.color: rightSidebar.nodeEvExpanded ? Theme.accent : Theme.borderSubtle
                         border.width: 1
+                        clip: true
+
                         ColumnLayout {
                             id: nodeEvCol
-                            anchors.fill: parent
-                            anchors.margins: 8
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.top: parent.top
+                            anchors.margins: 7
                             spacing: 4
+
                             RowLayout {
                                 Layout.fillWidth: true
+                                spacing: 6
                                 Text {
-                                    text: tr.potTypeLabel + " · EV BY NODE"
-                                    color: Theme.textMuted
-                                    font.pixelSize: 9
+                                    text: (rightSidebar.nodeEvExpanded ? "▾ " : "▸ ") + tr.potTypeLabel + " · EV BY NODE (" + tr.nodeEvStats.length + ")"
+                                    color: rightSidebar.nodeEvExpanded ? Theme.textPrimary : Theme.textSecondary
+                                    font.pixelSize: 10
                                     font.weight: Font.Bold
                                 }
                                 Item { Layout.fillWidth: true }
                                 Text {
-                                    text: "N · EV LOSS"
-                                    color: Theme.textMuted
+                                    text: rightSidebar.nodeEvExpanded ? "Collapse" : "Expand"
+                                    color: Theme.accentHover
                                     font.family: Theme.fontMono
                                     font.pixelSize: 9
+                                    font.weight: Font.Bold
+                                }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: rightSidebar.nodeEvExpanded = !rightSidebar.nodeEvExpanded
                                 }
                             }
-                            Repeater {
-                                model: tr.nodeEvStats
-                                RowLayout {
-                                    Layout.fillWidth: true
-                                    spacing: 6
-                                    Text {
-                                        text: modelData.label
-                                        color: Theme.textPrimary
-                                        font.pixelSize: 11
-                                        font.weight: Font.Medium
-                                        elide: Text.ElideRight
-                                        Layout.fillWidth: true
-                                    }
-                                    Text {
-                                        text: modelData.decisions + "d"
-                                        color: Theme.textSecondary
-                                        font.family: Theme.fontMono
-                                        font.pixelSize: 10
-                                    }
-                                    Text {
-                                        text: modelData.evGraded > 0
-                                              ? ("−" + modelData.totalEvLossBb.toFixed(2) + "bb (" + modelData.avgEvLossBb.toFixed(2) + "/d)")
-                                              : (modelData.accPct.toFixed(0) + "% acc")
-                                        color: modelData.evGraded > 0
-                                               ? (modelData.avgEvLossBb > 0.25 ? Theme.danger : (modelData.avgEvLossBb > 0.05 ? Theme.warning : Theme.positive))
-                                               : Theme.textMuted
-                                        font.family: Theme.fontMono
-                                        font.pixelSize: 10
-                                        font.weight: Font.Bold
+
+                            Flickable {
+                                visible: rightSidebar.nodeEvExpanded
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: Math.min(156, nodeEvListCol.implicitHeight)
+                                contentWidth: width
+                                contentHeight: nodeEvListCol.implicitHeight
+                                clip: true
+                                boundsBehavior: Flickable.StopAtBounds
+                                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                                Column {
+                                    id: nodeEvListCol
+                                    width: parent.width
+                                    spacing: 4
+                                    Repeater {
+                                        model: tr.nodeEvStats
+                                        RowLayout {
+                                            width: nodeEvListCol.width - 6
+                                            spacing: 6
+                                            Text {
+                                                text: modelData.label
+                                                color: Theme.textPrimary
+                                                font.pixelSize: 11
+                                                font.weight: Font.Medium
+                                                elide: Text.ElideRight
+                                                Layout.fillWidth: true
+                                            }
+                                            Text {
+                                                text: modelData.decisions + "d"
+                                                color: Theme.textSecondary
+                                                font.family: Theme.fontMono
+                                                font.pixelSize: 10
+                                            }
+                                            Text {
+                                                text: modelData.evGraded > 0
+                                                      ? ("−" + modelData.totalEvLossBb.toFixed(2) + "bb (" + modelData.avgEvLossBb.toFixed(2) + "/d)")
+                                                      : (modelData.accPct.toFixed(0) + "% acc")
+                                                color: modelData.evGraded > 0
+                                                       ? (modelData.avgEvLossBb > 0.25 ? Theme.danger : (modelData.avgEvLossBb > 0.05 ? Theme.warning : Theme.positive))
+                                                       : Theme.textMuted
+                                                font.family: Theme.fontMono
+                                                font.pixelSize: 10
+                                                font.weight: Font.Bold
+                                            }
+                                        }
                                     }
                                 }
                             }
                         }
                     }
 
-                    // Re-Drill Mistakes CTA Button
-                    Rectangle {
+                    // Compact 2x3 Analytics & Drill Tools Grid (saves ~140px vertical space for Recent Decisions!)
+                    GridLayout {
                         Layout.fillWidth: true
-                        height: 32
-                        radius: Theme.radiusMd
-                        color: tr.mistakeCount > 0 ? (rdmMa.containsMouse ? "#5B2C22" : "#3E2019") : Theme.bgCanvas
-                        border.color: tr.mistakeCount > 0 ? "#D97D54" : Theme.borderSubtle
-                        border.width: 1
-                        Text {
-                            anchors.centerIn: parent
-                            text: tr.mistakeCount > 0
-                                  ? ("↻  Re-Drill Mistakes (" + tr.mistakeCount + ")")
-                                  : "↻  Re-Drill Mistakes (0)"
-                            color: tr.mistakeCount > 0 ? "#FBD38D" : Theme.textMuted
-                            font.family: Theme.fontMono
-                            font.pixelSize: 11
-                            font.weight: Font.Bold
-                        }
-                        MouseArea {
-                            id: rdmMa
-                            anchors.fill: parent
-                            enabled: tr.mistakeCount > 0
-                            hoverEnabled: true
-                            cursorShape: tr.mistakeCount > 0 ? Qt.PointingHandCursor : Qt.ArrowCursor
-                            onClicked: { root.forceActiveFocus(); tr.redrillRandomMistake() }
-                        }
-                    }
+                        columns: 2
+                        columnSpacing: 6
+                        rowSpacing: 6
 
-                    // Leak Finder CTA Button (SQLite lifetime analytics)
-                    Rectangle {
-                        Layout.fillWidth: true
-                        height: 30
-                        radius: Theme.radiusMd
-                        color: lfBtnMa.containsMouse ? "#253652" : "#1A2538"
-                        border.color: "#4BA3E3"
-                        border.width: 1
-                        Text {
-                            anchors.centerIn: parent
-                            text: "Leak Finder [L] · " + tr.lifetimeDecisions + " stored"
-                            color: "#93C5FD"
-                            font.family: Theme.fontMono
-                            font.pixelSize: 11
-                            font.weight: Font.Bold
+                        // 1. Re-Drill Mistakes
+                        Rectangle {
+                            Layout.fillWidth: true
+                            height: 28
+                            radius: Theme.radiusMd
+                            color: tr.mistakeCount > 0 ? (rdmMa.containsMouse ? "#5B2C22" : "#3E2019") : Theme.bgCanvas
+                            border.color: tr.mistakeCount > 0 ? "#D97D54" : Theme.borderSubtle
+                            border.width: 1
+                            Text {
+                                anchors.centerIn: parent
+                                text: "↻ Mistakes (" + tr.mistakeCount + ")"
+                                color: tr.mistakeCount > 0 ? "#FBD38D" : Theme.textMuted
+                                font.family: Theme.fontMono
+                                font.pixelSize: 10
+                                font.weight: Font.Bold
+                            }
+                            MouseArea {
+                                id: rdmMa
+                                anchors.fill: parent
+                                enabled: tr.mistakeCount > 0
+                                hoverEnabled: true
+                                cursorShape: tr.mistakeCount > 0 ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                onClicked: { root.forceActiveFocus(); tr.redrillRandomMistake() }
+                            }
                         }
-                        MouseArea {
-                            id: lfBtnMa
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: root.openLeakFinder()
-                        }
-                    }
 
-                    // Results Graph CTA Button (Blue / Red / EV / Net lifetime graph)
-                    Rectangle {
-                        Layout.fillWidth: true
-                        height: 30
-                        radius: Theme.radiusMd
-                        color: rgBtnMa.containsMouse ? "#1E3A2F" : "#142921"
-                        border.color: "#34D399"
-                        border.width: 1
-                        Text {
-                            anchors.centerIn: parent
-                            text: "Results Graph [G] · " + tr.lifetimeRealHands + " hands"
-                            color: "#6EE7B7"
-                            font.family: Theme.fontMono
-                            font.pixelSize: 11
-                            font.weight: Font.Bold
+                        // 2. Leak Finder [L]
+                        Rectangle {
+                            Layout.fillWidth: true
+                            height: 28
+                            radius: Theme.radiusMd
+                            color: lfBtnMa.containsMouse ? "#253652" : "#1A2538"
+                            border.color: "#4BA3E3"
+                            border.width: 1
+                            Text {
+                                anchors.centerIn: parent
+                                text: "Leaks [L] · " + tr.lifetimeDecisions
+                                color: "#93C5FD"
+                                font.family: Theme.fontMono
+                                font.pixelSize: 10
+                                font.weight: Font.Bold
+                            }
+                            MouseArea {
+                                id: lfBtnMa
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: root.openLeakFinder()
+                            }
                         }
-                        MouseArea {
-                            id: rgBtnMa
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: root.openResultsGraph()
-                        }
-                    }
 
-                    // PokerTracker HUD Stats CTA Button (Hero vs Villain vs GTO)
-                    Rectangle {
-                        Layout.fillWidth: true
-                        height: 30
-                        radius: Theme.radiusMd
-                        color: hudBtnMa.containsMouse ? "#38294A" : "#241B30"
-                        border.color: "#A78BFA"
-                        border.width: 1
-                        Text {
-                            anchors.centerIn: parent
-                            text: "Player HUD Stats [H] · Hero vs Villain"
-                            color: "#DDD6FE"
-                            font.family: Theme.fontMono
-                            font.pixelSize: 11
-                            font.weight: Font.Bold
+                        // 3. Results Graph [G]
+                        Rectangle {
+                            Layout.fillWidth: true
+                            height: 28
+                            radius: Theme.radiusMd
+                            color: rgBtnMa.containsMouse ? "#1E3A2F" : "#142921"
+                            border.color: "#34D399"
+                            border.width: 1
+                            Text {
+                                anchors.centerIn: parent
+                                text: "Graph [G] · " + tr.lifetimeRealHands + "h"
+                                color: "#6EE7B7"
+                                font.family: Theme.fontMono
+                                font.pixelSize: 10
+                                font.weight: Font.Bold
+                            }
+                            MouseArea {
+                                id: rgBtnMa
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: root.openResultsGraph()
+                            }
                         }
-                        MouseArea {
-                            id: hudBtnMa
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: root.openHudStats()
-                        }
-                    }
 
-                    // Review Previous Hand CTA Button (GTO vs Exploit breakdown)
-                    Rectangle {
-                        Layout.fillWidth: true
-                        height: 30
-                        radius: Theme.radiusMd
-                        property bool hasRev: tr.handReviews && tr.handReviews.length > 0
-                        property bool hadShift: hasRev && !!tr.handReviews[0].hadExploitShift
-                        color: !hasRev ? Theme.bgCanvas : (revBtnMa.containsMouse ? "#4A232B" : (hadShift ? "#3A1820" : "#261B1E"))
-                        border.color: !hasRev ? Theme.borderSubtle : (hadShift ? "#F43F5E" : "#FB7185")
-                        border.width: 1
-                        Text {
-                            anchors.centerIn: parent
-                            text: parent.hasRev
-                                  ? (parent.hadShift ? "Review Prev Hand [P] · EXPLOIT SHIFT!" : "Review Prev Hand [P] · " + tr.handReviews[0].heroCards + " vs " + tr.handReviews[0].villainCards)
-                                  : "Review Prev Hand [P] · (play 1 hand)"
-                            color: parent.hasRev ? "#FDA4AF" : Theme.textMuted
-                            font.family: Theme.fontMono
-                            font.pixelSize: 11
-                            font.weight: Font.Bold
+                        // 4. Player HUD Stats [H]
+                        Rectangle {
+                            Layout.fillWidth: true
+                            height: 28
+                            radius: Theme.radiusMd
+                            color: hudBtnMa.containsMouse ? "#38294A" : "#241B30"
+                            border.color: "#A78BFA"
+                            border.width: 1
+                            Text {
+                                anchors.centerIn: parent
+                                text: "HUD Stats [H]"
+                                color: "#DDD6FE"
+                                font.family: Theme.fontMono
+                                font.pixelSize: 10
+                                font.weight: Font.Bold
+                            }
+                            MouseArea {
+                                id: hudBtnMa
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: root.openHudStats()
+                            }
                         }
-                        MouseArea {
-                            id: revBtnMa
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            enabled: parent.hasRev
-                            cursorShape: parent.hasRev ? Qt.PointingHandCursor : Qt.ArrowCursor
-                            onClicked: root.openHandReview(0)
-                        }
-                    }
 
-                    // Sim Tree Explorer & 100bb vs 200bb Compare CTA Button
-                    Rectangle {
-                        Layout.fillWidth: true
-                        height: 30
-                        radius: Theme.radiusMd
-                        color: expTreeMa.containsMouse ? "#1D3B4A" : "#122632"
-                        border.color: "#38BDF8"
-                        border.width: 1
-                        Text {
-                            anchors.centerIn: parent
-                            text: root.isPlo4Active()
-                                  ? "Explorer [E] · PLO4 Tree & Ranges"
-                                  : "Explorer [E] · NLHE Tree & Ranges"
-                            color: "#7DD3FC"
-                            font.family: Theme.fontMono
-                            font.pixelSize: 11
-                            font.weight: Font.Bold
+                        // 5. Review Previous Hand [P]
+                        Rectangle {
+                            Layout.fillWidth: true
+                            height: 28
+                            radius: Theme.radiusMd
+                            property bool hasRev: tr.handReviews && tr.handReviews.length > 0
+                            property bool hadShift: hasRev && !!tr.handReviews[0].hadExploitShift
+                            color: !hasRev ? Theme.bgCanvas : (revBtnMa.containsMouse ? "#4A232B" : (hadShift ? "#3A1820" : "#261B1E"))
+                            border.color: !hasRev ? Theme.borderSubtle : (hadShift ? "#F43F5E" : "#FB7185")
+                            border.width: 1
+                            Text {
+                                anchors.centerIn: parent
+                                text: parent.hasRev ? (parent.hadShift ? "Prev [P] · SHIFT!" : "Prev Hand [P]") : "Prev Hand [P]"
+                                color: parent.hasRev ? "#FDA4AF" : Theme.textMuted
+                                font.family: Theme.fontMono
+                                font.pixelSize: 10
+                                font.weight: Font.Bold
+                            }
+                            MouseArea {
+                                id: revBtnMa
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                enabled: parent.hasRev
+                                cursorShape: parent.hasRev ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                onClicked: root.openHandReview(0)
+                            }
                         }
-                        MouseArea {
-                            id: expTreeMa
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: root.openSimExplorer(false)
+
+                        // 6. Tree & Range Explorer [E]
+                        Rectangle {
+                            Layout.fillWidth: true
+                            height: 28
+                            radius: Theme.radiusMd
+                            color: expTreeMa.containsMouse ? "#1D3B4A" : "#122632"
+                            border.color: "#38BDF8"
+                            border.width: 1
+                            Text {
+                                anchors.centerIn: parent
+                                text: root.isPlo4Active() ? "PLO4 Explorer [E]" : "NLHE Explorer [E]"
+                                color: "#7DD3FC"
+                                font.family: Theme.fontMono
+                                font.pixelSize: 10
+                                font.weight: Font.Bold
+                            }
+                            MouseArea {
+                                id: expTreeMa
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: root.openSimExplorer(false)
+                            }
                         }
                     }
 
                     RowLayout {
                         Layout.fillWidth: true
+                        spacing: 6
                         Text {
-                            text: "Recent Decisions"
-                            color: Theme.textSecondary
+                            text: "Recent Decisions (" + (tr.decisionHistory ? tr.decisionHistory.length : 0) + ")"
+                            color: Theme.textPrimary
                             font.pixelSize: 11
                             font.weight: Font.DemiBold
                         }
                         Item { Layout.fillWidth: true }
+                        Rectangle {
+                            height: 20; width: mOnlyLbl.implicitWidth + 12; radius: 4
+                            color: rightSidebar.mistakesOnlyLog ? "#3E2019" : Theme.bgCanvas
+                            border.color: rightSidebar.mistakesOnlyLog ? "#D97D54" : Theme.borderSubtle
+                            border.width: 1
+                            Text {
+                                id: mOnlyLbl
+                                anchors.centerIn: parent
+                                text: rightSidebar.mistakesOnlyLog ? "Mistakes Only" : "All"
+                                color: rightSidebar.mistakesOnlyLog ? "#FBD38D" : Theme.textSecondary
+                                font.family: Theme.fontMono
+                                font.pixelSize: 9
+                                font.weight: Font.Bold
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: rightSidebar.mistakesOnlyLog = !rightSidebar.mistakesOnlyLog
+                            }
+                        }
                         Text {
-                            text: "Click any for 13×13"
-                            color: Theme.textMuted
-                            font.pixelSize: 10
+                            visible: recentDecList.contentY > 40
+                            text: "↑ Top"
+                            color: Theme.accentHover
+                            font.family: Theme.fontMono
+                            font.pixelSize: 9
+                            font.weight: Font.Bold
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: recentDecList.positionViewAtBeginning()
+                            }
                         }
                     }
 
                     ListView {
+                        id: recentDecList
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         clip: true
                         spacing: 6
+                        boundsBehavior: Flickable.StopAtBounds
+                        flickDeceleration: 3000
+                        maximumFlickVelocity: 2500
                         model: tr.decisionHistory
-                        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                        ScrollBar.vertical: ScrollBar {
+                            id: recentDecScroll
+                            policy: ScrollBar.AsNeeded
+                            interactive: true
+                            width: 10
+                            contentItem: Rectangle {
+                                implicitWidth: 6
+                                radius: 3
+                                color: recentDecScroll.pressed ? Theme.accent : (recentDecScroll.hovered ? "#64748B" : "#475569")
+                            }
+                            background: Rectangle {
+                                implicitWidth: 8
+                                radius: 4
+                                color: "#111622"
+                            }
+                        }
 
                         delegate: Rectangle {
                             id: decRow
                             property var decData: modelData
-                            width: ListView.view.width
-                            height: 56
+                            property bool filteredOut: rightSidebar.mistakesOnlyLog && !modelData.isMistake
+                            visible: !filteredOut
+                            width: ListView.view.width - 12
+                            height: filteredOut ? 0 : 56
                             radius: Theme.radiusMd
                             color: decMa.containsMouse ? Theme.bgHover : Theme.bgElevated
                             border.color: decMa.containsMouse ? Theme.accent : Theme.borderSubtle
