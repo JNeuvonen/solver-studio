@@ -455,10 +455,10 @@ TrainerModel::PotSpec TrainerModel::potSpec(int pt) const {
     s.ip_range_file = base + QStringLiteral("srp_ip_btn_open.txt");
     s.flop  = {{0.33f, 0.75f, 1.25f}, {0.30f, 0.50f, 0.75f, 1.00f, 1.50f, 2.00f},
                {0.75f}, {0.75f}, 4, true, true};
-    s.turn  = {{0.30f, 0.50f, 0.75f, 1.00f, 1.50f, 2.00f}, {0.30f, 0.50f, 0.75f, 1.00f, 1.50f, 2.00f},
-               {0.50f, 1.00f}, {0.50f, 1.00f}, 6, true, true};
-    s.river = {{0.30f, 0.50f, 0.75f, 1.00f, 1.50f, 2.00f}, {0.50f, 0.75f, 1.00f, 1.50f, 2.00f},
-               {0.50f, 1.00f, 1.50f}, {0.50f, 1.00f, 1.50f}, 6, true, true};
+    s.turn  = {{0.15f, 0.30f, 0.50f, 0.75f, 1.00f, 1.50f, 2.00f}, {0.30f, 0.50f, 0.75f, 1.00f, 1.50f, 2.00f},
+               {0.50f, 1.00f}, {0.50f, 1.00f}, 6, true, false};
+    s.river = {{0.15f, 0.30f, 0.50f, 0.75f, 1.00f, 1.50f, 2.00f}, {0.50f, 0.75f, 1.00f, 1.50f, 2.00f},
+               {0.50f, 1.00f, 1.50f}, {0.50f, 1.00f, 1.50f}, 6, true, false};
   } else if (pt == 4) {
     const QString base200 = QStringLiteral("/home/jneuv/hunl_200bb_r3b10.5_4b26_5b60_74f/postflop_ranges/");
     s.name = QStringLiteral("3BP 200bb (21bb · SPR 9.0)");
@@ -478,10 +478,10 @@ TrainerModel::PotSpec TrainerModel::potSpec(int pt) const {
     s.ip_range_file = base200 + QStringLiteral("srp_ip_btn_open.txt");
     s.flop  = {{}, {0.30f, 0.50f, 0.75f, 1.00f, 1.50f, 2.00f},
                {0.75f}, {0.75f}, 4, true, true};
-    s.turn  = {{0.30f, 0.50f, 0.75f, 1.00f, 1.50f, 2.00f}, {0.30f, 0.50f, 0.75f, 1.00f, 1.50f, 2.00f},
-               {0.50f, 1.00f}, {0.50f, 1.00f}, 6, true, true};
-    s.river = {{0.30f, 0.50f, 0.75f, 1.00f, 1.50f, 2.00f}, {0.50f, 0.75f, 1.00f, 1.50f, 2.00f},
-               {0.50f, 1.00f, 1.50f}, {0.50f, 1.00f, 1.50f}, 6, true, true};
+    s.turn  = {{0.15f, 0.30f, 0.50f, 0.75f, 1.00f, 1.50f, 2.00f}, {0.30f, 0.50f, 0.75f, 1.00f, 1.50f, 2.00f},
+               {0.50f, 1.00f}, {0.50f, 1.00f}, 6, true, false};
+    s.river = {{0.15f, 0.30f, 0.50f, 0.75f, 1.00f, 1.50f, 2.00f}, {0.50f, 0.75f, 1.00f, 1.50f, 2.00f},
+               {0.50f, 1.00f, 1.50f}, {0.50f, 1.00f, 1.50f}, 6, true, false};
   } else if (pt == 10) {
     const QString base200 = QStringLiteral("/home/jneuv/hunl_200bb_r3b10.5_4b26_5b60_74f/postflop_ranges/");
     s.name = QStringLiteral("4BP 200bb (52bb · SPR 3.35)");
