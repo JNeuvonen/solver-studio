@@ -509,6 +509,28 @@ Item {
                     spacing: 5
                     Rectangle {
                         height: 28
+                        width: rp50Lbl.implicitWidth + 20
+                        radius: Theme.radiusMd
+                        color: tr.trainerMode === 5 ? "#B45309" : Theme.bgElevated
+                        border.color: tr.trainerMode === 5 ? "#F59E0B" : Theme.borderDefault
+                        border.width: 1
+                        Text {
+                            id: rp50Lbl
+                            anchors.centerIn: parent
+                            text: "Real Poker 50bb"
+                            font.pixelSize: 12
+                            font.weight: tr.trainerMode === 5 ? Font.Bold : Font.Medium
+                            color: tr.trainerMode === 5 ? "#FFFFFF" : Theme.textSecondary
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: { root.forceActiveFocus(); tr.trainerMode = 5 }
+                        }
+                    }
+
+                    Rectangle {
+                        height: 28
                         width: rpLbl.implicitWidth + 20
                         radius: Theme.radiusMd
                         color: tr.trainerMode === 1 ? "#1E7E57" : Theme.bgElevated

@@ -291,7 +291,7 @@ int TrainerModel::nextShuffledFlop(int pt, solver::CardMask forbidden) {
 }
 
 void TrainerModel::setTrainerMode(int m) {
-  if (m < 0 || m > 4 || m == trainer_mode_) return;
+  if (m < 0 || m > 5 || m == trainer_mode_) return;
   trainer_mode_ = m;
   is_redrilling_ = false;
   if ((m == 2 || m == 3) && pot_type_ < 5) pot_type_ = 5;
@@ -519,6 +519,60 @@ TrainerModel::PotSpec TrainerModel::potSpec(int pt) const {
     s.flop  = {{0.25f, 0.50f, 1.00f}, {0.25f, 0.50f, 1.00f}, {1.00f}, {1.00f}, 4, false};
     s.turn  = {{0.25f, 0.50f, 1.00f}, {0.25f, 0.50f, 1.00f}, {1.00f}, {1.00f}, 4, false};
     s.river = {{0.25f, 0.50f, 1.00f}, {0.25f, 0.50f, 1.00f}, {1.00f}, {1.00f}, 4, false};
+  } else if (pt == 20) {
+    const QString b50 = QStringLiteral("/home/jneuv/hunl_50bb_limp_2.5x_1755f/postflop_ranges/");
+    s.name = QStringLiteral("Limped 50bb (2bb · SPR 24.5)");
+    s.pot = 2.0f; s.stack = 49.0f;
+    s.oop_range_file = b50 + QStringLiteral("limp_oop_bb.txt");
+    s.ip_range_file  = b50 + QStringLiteral("limp_ip_btn.txt");
+    s.flop  = {{0.33f, 0.75f, 1.25f}, {0.33f, 0.75f, 1.25f}, {0.75f}, {0.75f}, 4, true, false};
+    s.turn  = {{0.33f, 0.75f, 1.25f}, {0.33f, 0.75f, 1.25f}, {0.50f, 1.00f}, {0.50f, 1.00f}, 6, true, false};
+    s.river = {{0.33f, 0.75f, 1.25f}, {0.33f, 0.75f, 1.25f}, {0.50f, 1.00f}, {0.50f, 1.00f}, 6, true, false};
+  } else if (pt == 21) {
+    const QString b50 = QStringLiteral("/home/jneuv/hunl_50bb_limp_2.5x_1755f/postflop_ranges/");
+    s.name = QStringLiteral("Iso 50bb (8bb · SPR 5.75)");
+    s.pot = 8.0f; s.stack = 46.0f;
+    s.oop_range_file = b50 + QStringLiteral("iso_oop_bb.txt");
+    s.ip_range_file  = b50 + QStringLiteral("iso_ip_btn.txt");
+    s.flop  = {{0.30f, 0.50f, 0.75f, 1.25f}, {0.30f, 0.50f, 0.75f}, {0.50f, 0.75f}, {0.50f, 0.75f}, 4, true, false};
+    s.turn  = {{0.33f, 0.75f, 1.25f}, {0.33f, 0.75f, 1.25f}, {0.50f, 1.00f}, {0.50f, 1.00f}, 6, true, false};
+    s.river = {{0.33f, 0.75f, 1.25f}, {0.33f, 0.75f, 1.25f}, {0.50f, 1.00f}, {0.50f, 1.00f}, 6, true, false};
+  } else if (pt == 22) {
+    const QString b50 = QStringLiteral("/home/jneuv/hunl_50bb_limp_2.5x_1755f/postflop_ranges/");
+    s.name = QStringLiteral("SRP 50bb (5bb · SPR 9.5)");
+    s.pot = 5.0f; s.stack = 47.5f;
+    s.oop_range_file = b50 + QStringLiteral("srp_oop_bb.txt");
+    s.ip_range_file  = b50 + QStringLiteral("srp_ip_btn.txt");
+    s.flop  = {{}, {0.30f, 0.50f, 0.75f, 1.00f, 1.50f}, {0.75f}, {0.75f}, 4, true, true};
+    s.turn  = {{0.15f, 0.33f, 0.75f, 1.25f}, {0.33f, 0.75f, 1.25f}, {0.50f, 1.00f}, {0.50f, 1.00f}, 6, true, false};
+    s.river = {{0.15f, 0.33f, 0.75f, 1.25f}, {0.33f, 0.75f, 1.25f}, {0.50f, 1.00f}, {0.50f, 1.00f}, 6, true, false};
+  } else if (pt == 23) {
+    const QString b50 = QStringLiteral("/home/jneuv/hunl_50bb_limp_2.5x_1755f/postflop_ranges/");
+    s.name = QStringLiteral("3BP 50bb (18bb · SPR 2.28)");
+    s.pot = 18.0f; s.stack = 41.0f;
+    s.oop_range_file = b50 + QStringLiteral("3bp_oop_bb.txt");
+    s.ip_range_file  = b50 + QStringLiteral("3bp_ip_btn.txt");
+    s.flop  = {{0.25f, 0.50f, 0.75f}, {0.25f, 0.50f, 0.75f}, {0.33f, 0.75f}, {0.33f, 0.75f}, 4, true, false};
+    s.turn  = {{0.25f, 0.50f, 0.75f}, {0.25f, 0.50f, 0.75f}, {0.50f, 1.00f}, {0.50f, 1.00f}, 6, true, false};
+    s.river = {{0.25f, 0.50f, 0.75f}, {0.25f, 0.50f, 0.75f}, {0.50f, 1.00f}, {0.50f, 1.00f}, 6, true, false};
+  } else if (pt == 24) {
+    const QString b50 = QStringLiteral("/home/jneuv/hunl_50bb_limp_2.5x_1755f/postflop_ranges/");
+    s.name = QStringLiteral("Limp-3B 50bb (24bb · SPR 1.58)");
+    s.pot = 24.0f; s.stack = 38.0f;
+    s.oop_range_file = b50 + QStringLiteral("l3b_oop_bb.txt");
+    s.ip_range_file  = b50 + QStringLiteral("l3b_ip_btn.txt");
+    s.flop  = {{}, {0.25f, 0.50f, 0.75f}, {0.33f, 0.75f}, {0.33f, 0.75f}, 4, true, true};
+    s.turn  = {{0.25f, 0.50f, 0.75f}, {0.25f, 0.50f, 0.75f}, {0.50f, 1.00f}, {0.50f, 1.00f}, 6, true, false};
+    s.river = {{0.25f, 0.50f, 0.75f}, {0.25f, 0.50f, 0.75f}, {0.50f, 1.00f}, {0.50f, 1.00f}, 6, true, false};
+  } else if (pt == 25) {
+    const QString b50 = QStringLiteral("/home/jneuv/hunl_50bb_limp_2.5x_1755f/postflop_ranges/");
+    s.name = QStringLiteral("4BP 50bb (40bb · SPR 0.75)");
+    s.pot = 40.0f; s.stack = 30.0f;
+    s.oop_range_file = b50 + QStringLiteral("4bp_oop_bb.txt");
+    s.ip_range_file  = b50 + QStringLiteral("4bp_ip_btn.txt");
+    s.flop  = {{0.25f, 0.50f}, {0.25f, 0.50f}, {0.25f, 0.50f}, {0.25f, 0.50f}, 4, true, false};
+    s.turn  = {{0.25f, 0.50f}, {0.25f, 0.50f}, {0.25f, 0.50f}, {0.25f, 0.50f}, 6, true, false};
+    s.river = {{0.25f, 0.50f}, {0.25f, 0.50f}, {0.25f, 0.50f}, {0.25f, 0.50f}, 6, true, false};
   } else {
     s.name = QStringLiteral("4BP (50bb · SPR 1.5)");
     s.pot = 50.0f;
@@ -541,6 +595,12 @@ QString TrainerModel::turnCacheDir() const {
 }
 
 QString TrainerModel::diskCachePath(int pt, int flop_idx) const {
+  if (pt >= 20 && pt <= 25) {
+    return QString("%1/.cache/solver-studio/trainer_pack_50bb/pack_p%2_f%3.bin")
+        .arg(QDir::homePath())
+        .arg(pt)
+        .arg(flop_idx, 2, 10, QLatin1Char('0'));
+  }
   return QString("%1/pack_p%2_f%3.bin").arg(diskCacheDir()).arg(pt).arg(flop_idx, 2, 10, QLatin1Char('0'));
 }
 
@@ -833,11 +893,54 @@ void TrainerModel::loadPreflopSolution() {
       }
     }
   }
+
+  // Also load 50bb HU NLHE Limp + 2.5x preflop tree (13 nodes: Limp/Iso/Limp3B + Open/3B/4B/AllIn)
+  pf_nodes_50_.clear();
+  pf_loaded_50_ = false;
+  QFile f50(QStringLiteral("/home/jneuv/hunl_50bb_limp_2.5x_1755f/all_ranges.json"));
+  if (f50.open(QIODevice::ReadOnly)) {
+    QJsonDocument doc50 = QJsonDocument::fromJson(f50.readAll());
+    if (doc50.isObject()) {
+      QJsonArray nodes50 = doc50.object().value("nodes").toArray();
+      if (nodes50.size() >= 13) {
+        static const double kOopInv50[13] = {1.0, 1.0, 9.0,  9.0, 1.0, 4.0,  4.0, 50.0,  9.0, 50.0, 50.0,  4.0, 50.0};
+        static const double kIpInv50[13]  = {0.5, 2.5, 2.5, 20.0, 1.0, 1.0, 12.0,  2.5, 50.0, 20.0,  1.0, 50.0, 12.0};
+        static const int kActor50[13]     = {1,   0,   1,    0,   0,   1,    0,    1,    0,    1,    1,    0,    1};
+        for (int i = 0; i < 13; ++i) {
+          QJsonObject no = nodes50[i].toObject();
+          PreflopNode pn;
+          pn.title = no.value("title").toString();
+          pn.acting_player = kActor50[i];
+          pn.oop_inv = kOopInv50[i];
+          pn.ip_inv = kIpInv50[i];
+          pn.pot = kOopInv50[i] + kIpInv50[i];
+          QJsonArray rarr = no.value("reach").toArray();
+          for (int c = 0; c < 169 && c < rarr.size(); ++c) pn.reach[static_cast<size_t>(c)] = rarr[c].toDouble();
+          QJsonArray aarr = no.value("actions").toArray();
+          for (int ai = 0; ai < aarr.size(); ++ai) {
+            QJsonObject ao = aarr[ai].toObject();
+            PreflopAction pa;
+            pa.kind = ao.value("kind").toString();
+            pa.label = ao.value("label").toString();
+            if (i == 4 && ai == 0 && pa.label == QStringLiteral("Limp")) {
+              pa.kind = QStringLiteral("Check");
+              pa.label = QStringLiteral("Check");
+            }
+            QJsonArray parr = ao.value("probs").toArray();
+            for (int c = 0; c < 169 && c < parr.size(); ++c) pa.probs[static_cast<size_t>(c)] = parr[c].toDouble();
+            pn.actions.push_back(std::move(pa));
+          }
+          pf_nodes_50_.push_back(std::move(pn));
+        }
+        pf_loaded_50_ = (pf_nodes_50_.size() == 13);
+      }
+    }
+  }
 }
 
 void TrainerModel::loadRangePacks() {
   bool all_ok = true;
-  for (int pt : {0, 1, 2, 4, 9, 10}) {
+  for (int pt : {0, 1, 2, 4, 9, 10, 20, 21, 22, 23, 24, 25}) {
     PotSpec sp = potSpec(pt);
     std::string oop_txt = readFileString(sp.oop_range_file);
     std::string ip_txt = readFileString(sp.ip_range_file);
@@ -857,7 +960,8 @@ void TrainerModel::loadRangePacks() {
 }
 
 void TrainerModel::setPotType(int pt) {
-  if ((pt != 0 && pt != 1 && pt != 2 && pt != 4 && pt != 5 && pt != 6 && pt != 7 && pt != 9 && pt != 10) ||
+  if ((pt != 0 && pt != 1 && pt != 2 && pt != 4 && pt != 5 && pt != 6 && pt != 7 && pt != 9 && pt != 10 &&
+       (pt < 20 || pt > 25)) ||
       pt == pot_type_)
     return;
   pot_type_ = pt;
@@ -885,6 +989,7 @@ QString TrainerModel::streetLabel() const {
 QString TrainerModel::potTypeLabel() const {
   if (trainer_mode_ == 1 && current_street_ < 0) return QStringLiteral("Real Poker · 100bb HU");
   if (trainer_mode_ == 4 && current_street_ < 0) return QStringLiteral("Real Poker · 200bb HU");
+  if (trainer_mode_ == 5 && current_street_ < 0) return QStringLiteral("Real Poker · 50bb HU (Limp)");
   if (trainer_mode_ == 2 && current_street_ < 0) return QStringLiteral("PLO4 Real · 100bb HU");
   if (trainer_mode_ == 3) {
     static constexpr const char* kSpots[7] = {
@@ -1637,7 +1742,9 @@ void TrainerModel::startPreflopHand() {
 
   status_banner_ = (trainer_mode_ == 4)
                        ? QStringLiteral("Real Poker 200bb · 74f HU Equilibrium (2.5 / 10.5 / 26 / 60 / 200) · Stacks reset to 200bb")
-                       : QStringLiteral("Real Poker 100bb · 184f HU Equilibrium (0.2 bb/100) · Stacks reset to 100bb");
+                       : (trainer_mode_ == 5)
+                             ? QStringLiteral("Real Poker 50bb · 1755f HU Limp + 2.5x Equilibrium · Stacks reset to 50bb")
+                             : QStringLiteral("Real Poker 100bb · 184f HU Equilibrium (0.2 bb/100) · Stacks reset to 100bb");
   advancePreflopLoop();
 }
 
@@ -1665,11 +1772,11 @@ void TrainerModel::advancePreflopLoop() {
         if (act.kind == QStringLiteral("Fold")) {
           hk = QStringLiteral("Q");
           col = QStringLiteral("#46688D");
-        } else if (act.kind == QStringLiteral("Call")) {
+        } else if (act.kind == QStringLiteral("Call") || act.kind == QStringLiteral("Check")) {
           hk = QStringLiteral("R");
           col = QStringLiteral("#2F9E66");
           double to_call = std::max(0.0, villain_street_bet_ - hero_street_bet_);
-          if (to_call > 0.05) sub = QString::number(to_call, 'f', 1) + " bb";
+          if (act.kind == QStringLiteral("Call") && to_call > 0.05) sub = QString::number(to_call, 'f', 1) + " bb";
         } else {
           hk = QString::number(agg_num++);
           col = (act.kind == QStringLiteral("AllIn")) ? QStringLiteral("#6E1448") : QStringLiteral("#C93B4B");
@@ -1767,6 +1874,46 @@ void TrainerModel::applyPreflopAction(int actionIndex, bool is_hero) {
 
   if (act.kind == QStringLiteral("Fold")) {
     finishHandByFold(pn.acting_player);
+    return;
+  }
+  if (trainer_mode_ == 5) {
+    if (cur_pf_node_ == 0) {
+      cur_pf_node_ = (act.label == QStringLiteral("Limp")) ? 4 : 1;
+      return;
+    }
+    if (cur_pf_node_ == 4) {
+      if (act.kind == QStringLiteral("Check") || act.label == QStringLiteral("Limp")) {
+        transitionPreflopToPostflop(20);  // Limped 50bb (2bb)
+      } else if (act.kind == QStringLiteral("AllIn")) {
+        cur_pf_node_ = 10;
+      } else {
+        cur_pf_node_ = 5;  // BB Iso 4bb
+      }
+      return;
+    }
+    if (act.kind == QStringLiteral("Call")) {
+      if (cur_pf_node_ == 1) transitionPreflopToPostflop(22);       // SRP 50bb
+      else if (cur_pf_node_ == 2) transitionPreflopToPostflop(23);  // 3BP 50bb
+      else if (cur_pf_node_ == 3) transitionPreflopToPostflop(25);  // 4BP 50bb
+      else if (cur_pf_node_ == 5) transitionPreflopToPostflop(21);  // Iso 50bb
+      else if (cur_pf_node_ == 6) transitionPreflopToPostflop(24);  // Limp-3B 50bb
+      else {
+        current_pot_ = 100.0;
+        hero_stack_ = 0.0;
+        villain_stack_ = 0.0;
+        finishHandByShowdown();
+      }
+      return;
+    }
+    if (act.kind == QStringLiteral("AllIn")) {
+      if (cur_pf_node_ == 1) cur_pf_node_ = 7;
+      else if (cur_pf_node_ == 2) cur_pf_node_ = 8;
+      else if (cur_pf_node_ == 3) cur_pf_node_ = 9;
+      else if (cur_pf_node_ == 5) cur_pf_node_ = 11;
+      else if (cur_pf_node_ == 6) cur_pf_node_ = 12;
+      return;
+    }
+    ++cur_pf_node_;
     return;
   }
   if (act.kind == QStringLiteral("Call")) {
