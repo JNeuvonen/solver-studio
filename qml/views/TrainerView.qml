@@ -110,8 +110,8 @@ Item {
             root.openPlo4ExplorerForCurrentNode()
             return
         }
-        if ((tr.trainerMode === 1 || tr.trainerMode === 4) && tr.streetLabel === "PREFLOP") {
-            tr.openExplorerPreflop(tr.trainerMode === 4 ? 200 : 100, 0)
+        if ((tr.trainerMode === 1 || tr.trainerMode === 4 || tr.trainerMode === 5) && tr.streetLabel === "PREFLOP") {
+            tr.openExplorerPreflop(tr.trainerMode === 4 ? 200 : (tr.trainerMode === 5 ? 50 : 100), 0)
         } else {
             tr.openExplorer(-1, -1, !!compareMode)
         }

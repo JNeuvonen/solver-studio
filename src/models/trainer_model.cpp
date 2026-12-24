@@ -3783,9 +3783,10 @@ void TrainerModel::openExplorer(int flopIdx, int potType, bool compareMode) {
 
 void TrainerModel::openExplorerPreflop(int stackBb, int nodeIdx) {
   const bool is200 = (stackBb >= 150);
-  const auto& nodes = is200 ? pf_nodes_200_ : pf_nodes_;
+  const bool is50  = (stackBb <= 60);
+  const auto& nodes = is200 ? pf_nodes_200_ : (is50 ? pf_nodes_50_ : pf_nodes_);
   exp_compare_ = false;
-  exp_pot_type_ = is200 ? 9 : 1;
+  exp_pot_type_ = is200 ? 9 : (is50 ? 22 : 1);
   exp_street_ = -1;
   exp_node_id_ = std::clamp(nodeIdx, 0, std::max(0, static_cast<int>(nodes.size()) - 1));
   exp_awaiting_runout_ = false;
@@ -3799,7 +3800,7 @@ void TrainerModel::openExplorerPreflop(int stackBb, int nodeIdx) {
 void TrainerModel::openExplorerFromDecision(int historyIndex) {
   if (historyIndex < 0 || historyIndex >= static_cast<int>(replay_snapshots_.size())) {
     if (isRealNlheMode() && current_street_ < 0) {
-      openExplorerPreflop(trainer_mode_ == 4 ? 200 : 100, cur_pf_node_);
+      openExplorerPreflop(trainer_mode_ == 4 ? 200 : (trainer_mode_ == 5 ? 50 : 100), cur_pf_node_);
     } else {
       openExplorer(-1, -1, false);
     }
@@ -3807,7 +3808,9 @@ void TrainerModel::openExplorerFromDecision(int historyIndex) {
   }
   const auto& s = replay_snapshots_[static_cast<size_t>(historyIndex)];
   if (s.is_preflop || !s.flop_sol) {
-    const int stack_bb = (s.pot_type == 4 || s.pot_type == 9 || s.pot_type == 10 || trainer_mode_ == 4) ? 200 : 100;
+    const int stack_bb = (s.pot_type == 4 || s.pot_type == 9 || s.pot_type == 10 || trainer_mode_ == 4)
+                             ? 200
+                             : ((s.pot_type >= 20 && s.pot_type <= 25) || trainer_mode_ == 5 ? 50 : 100);
     openExplorerPreflop(stack_bb, s.node_id);
     exp_hero_cell_ = handToCell169(s.hero_hand[0], s.hero_hand[1]);
     exp_hero_combo_str_ = QString::fromStdString(solver::card_to_str(s.hero_hand[0]) + solver::card_to_str(s.hero_hand[1]));
@@ -4040,12 +4043,48 @@ void TrainerModel::explorerTakeAction(int actionIndex) {
 
   if (exp_street_ == -1) {
     const bool is200 = (exp_pot_type_ == 4 || exp_pot_type_ == 9 || exp_pot_type_ == 10);
-    const auto& nodes = is200 ? pf_nodes_200_ : pf_nodes_;
+    const bool is50  = (exp_pot_type_ >= 20 && exp_pot_type_ <= 25);
+    const auto& nodes = is200 ? pf_nodes_200_ : (is50 ? pf_nodes_50_ : pf_nodes_);
     if (exp_node_id_ < 0 || exp_node_id_ >= static_cast<int32_t>(nodes.size())) return;
     const auto& pn = nodes[static_cast<size_t>(exp_node_id_)];
     if (actionIndex < 0 || actionIndex >= static_cast<int>(pn.actions.size())) return;
     const auto& act = pn.actions[static_cast<size_t>(actionIndex)];
     if (act.kind == QStringLiteral("Fold")) return;
+    if (is50) {
+      if (exp_node_id_ == 0) {
+        exp_node_id_ = (act.label == QStringLiteral("Limp")) ? 4 : 1;
+        rebuildExplorerState();
+        return;
+      }
+      if (exp_node_id_ == 4) {
+        if (act.kind == QStringLiteral("Check") || act.label == QStringLiteral("Limp")) setExplorerPotType(20);
+        else if (act.kind == QStringLiteral("AllIn")) { exp_node_id_ = 10; rebuildExplorerState(); }
+        else { exp_node_id_ = 5; rebuildExplorerState(); }
+        return;
+      }
+      if (act.kind == QStringLiteral("Call")) {
+        if (exp_node_id_ == 1) setExplorerPotType(22);
+        else if (exp_node_id_ == 2) setExplorerPotType(23);
+        else if (exp_node_id_ == 3) setExplorerPotType(25);
+        else if (exp_node_id_ == 5) setExplorerPotType(21);
+        else if (exp_node_id_ == 6) setExplorerPotType(24);
+        return;
+      }
+      if (act.kind == QStringLiteral("AllIn")) {
+        if (exp_node_id_ == 1) exp_node_id_ = 7;
+        else if (exp_node_id_ == 2) exp_node_id_ = 8;
+        else if (exp_node_id_ == 3) exp_node_id_ = 9;
+        else if (exp_node_id_ == 5) exp_node_id_ = 11;
+        else if (exp_node_id_ == 6) exp_node_id_ = 12;
+        rebuildExplorerState();
+        return;
+      }
+      if (exp_node_id_ + 1 < static_cast<int32_t>(nodes.size())) {
+        ++exp_node_id_;
+        rebuildExplorerState();
+      }
+      return;
+    }
     if (act.kind == QStringLiteral("Call")) {
       if (exp_node_id_ == 1) {
         setExplorerPotType(is200 ? 9 : 1);
@@ -4609,27 +4648,61 @@ QVariantMap TrainerModel::buildStreetExplorerPanel() {
   QVariantMap panel;
   if (exp_street_ == -1) {
     const bool is200 = (exp_pot_type_ == 4 || exp_pot_type_ == 9 || exp_pot_type_ == 10);
-    const auto& nodes = is200 ? pf_nodes_200_ : pf_nodes_;
+    const bool is50  = (exp_pot_type_ >= 20 && exp_pot_type_ <= 25);
+    const auto& nodes = is200 ? pf_nodes_200_ : (is50 ? pf_nodes_50_ : pf_nodes_);
     panel["potType"] = exp_pot_type_;
-    panel["potName"] = is200 ? QStringLiteral("Preflop 200bb HU") : QStringLiteral("Preflop 100bb HU");
+    panel["potName"] = is200 ? QStringLiteral("Preflop 200bb HU")
+                             : (is50 ? QStringLiteral("Preflop 50bb HU (Limp)") : QStringLiteral("Preflop 100bb HU"));
     panel["street"] = -1;
     panel["loaded"] = false;
     if (nodes.empty()) return panel;
     const int nid = std::clamp(static_cast<int>(exp_node_id_), 0, static_cast<int>(nodes.size()) - 1);
     const auto& pn = nodes[static_cast<size_t>(nid)];
     const int na = static_cast<int>(pn.actions.size());
-    const double start_bb = is200 ? 200.0 : 100.0;
+    const double start_bb = is200 ? 200.0 : (is50 ? 50.0 : 100.0);
 
     QVariantList crumbs;
-    static const char* kPfCrumb[6] = {"BTN Open", "BB vs Open", "BTN vs 3B", "BB vs 4B", "BTN vs 5B", "BB vs 6B"};
-    for (int i = 0; i <= nid; ++i) {
-      QVariantMap cm;
-      cm["depth"] = i;
-      cm["street"] = -1;
-      cm["nodeId"] = i;
-      cm["label"] = QString::fromUtf8(kPfCrumb[std::min(i, 5)]);
-      cm["isStreetHead"] = (i == 0);
-      crumbs.push_back(cm);
+    if (is50) {
+      static const char* kPf50Lbl[13] = {
+          "BTN Root", "BB vs 2.5bb", "BTN vs 3B", "BB vs 4B",
+          "BB vs Limp", "BTN vs Iso", "BB vs Limp-3B",
+          "BTN vs 3B Jam", "BB vs 4B Jam", "BTN vs 5B Jam",
+          "BTN vs Iso Jam", "BB vs L3B Jam", "BTN vs L4B Jam",
+      };
+      // Build exact path from root (0) to nid
+      std::vector<int> path = {0};
+      if (nid == 1) path = {0, 1};
+      else if (nid == 2) path = {0, 1, 2};
+      else if (nid == 3) path = {0, 1, 2, 3};
+      else if (nid == 4) path = {0, 4};
+      else if (nid == 5) path = {0, 4, 5};
+      else if (nid == 6) path = {0, 4, 5, 6};
+      else if (nid == 7) path = {0, 1, 7};
+      else if (nid == 8) path = {0, 1, 2, 8};
+      else if (nid == 9) path = {0, 1, 2, 3, 9};
+      else if (nid == 10) path = {0, 4, 10};
+      else if (nid == 11) path = {0, 4, 5, 11};
+      else if (nid == 12) path = {0, 4, 5, 6, 12};
+      for (size_t pi = 0; pi < path.size(); ++pi) {
+        QVariantMap cm;
+        cm["depth"] = static_cast<int>(pi);
+        cm["street"] = -1;
+        cm["nodeId"] = path[pi];
+        cm["label"] = QString::fromUtf8(kPf50Lbl[path[pi]]);
+        cm["isStreetHead"] = (pi == 0);
+        crumbs.push_back(cm);
+      }
+    } else {
+      static const char* kPfCrumb[6] = {"BTN Open", "BB vs Open", "BTN vs 3B", "BB vs 4B", "BTN vs 5B", "BB vs 6B"};
+      for (int i = 0; i <= nid; ++i) {
+        QVariantMap cm;
+        cm["depth"] = i;
+        cm["street"] = -1;
+        cm["nodeId"] = i;
+        cm["label"] = QString::fromUtf8(kPfCrumb[std::min(i, 5)]);
+        cm["isStreetHead"] = (i == 0);
+        crumbs.push_back(cm);
+      }
     }
 
     QStringList act_labels, act_colors;
