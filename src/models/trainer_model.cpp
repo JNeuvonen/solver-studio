@@ -1772,7 +1772,7 @@ void TrainerModel::advancePreflopLoop() {
         if (act.kind == QStringLiteral("Fold")) {
           hk = QStringLiteral("Q");
           col = QStringLiteral("#46688D");
-        } else if (act.kind == QStringLiteral("Call") || act.kind == QStringLiteral("Check")) {
+        } else if (act.kind == QStringLiteral("Call") || act.kind == QStringLiteral("Check") || act.label == QStringLiteral("Limp")) {
           hk = QStringLiteral("R");
           col = QStringLiteral("#2F9E66");
           double to_call = std::max(0.0, villain_street_bet_ - hero_street_bet_);
@@ -1848,7 +1848,8 @@ void TrainerModel::applyPreflopAction(int actionIndex, bool is_hero) {
   const auto& pn = activeNlhePfNodes()[static_cast<size_t>(cur_pf_node_)];
   const auto& act = pn.actions[static_cast<size_t>(actionIndex)];
   QString col = (act.kind == QStringLiteral("Fold")) ? QStringLiteral("#46688D")
-              : (act.kind == QStringLiteral("Call")) ? QStringLiteral("#2F9E66")
+              : (act.kind == QStringLiteral("Call") || act.kind == QStringLiteral("Check") || act.label == QStringLiteral("Limp"))
+                    ? QStringLiteral("#2F9E66")
               : (act.kind == QStringLiteral("AllIn")) ? QStringLiteral("#6E1448")
                                                       : QStringLiteral("#C93B4B");
   if (is_hero) {
@@ -2067,7 +2068,7 @@ void TrainerModel::takePreflopHeroAction(int actionIndex) {
 
   auto pf_col = [](const QString& k) {
     if (k == QStringLiteral("Fold")) return QStringLiteral("#46688D");
-    if (k == QStringLiteral("Call")) return QStringLiteral("#2F9E66");
+    if (k == QStringLiteral("Call") || k == QStringLiteral("Check") || k == QStringLiteral("Limp")) return QStringLiteral("#2F9E66");
     if (k == QStringLiteral("AllIn")) return QStringLiteral("#6E1448");
     return QStringLiteral("#C93B4B");
   };
@@ -4710,7 +4711,8 @@ QVariantMap TrainerModel::buildStreetExplorerPanel() {
       const auto& act = pn.actions[static_cast<size_t>(a)];
       act_labels.push_back(act.label);
       if (act.kind == QStringLiteral("Fold")) act_colors.push_back(QStringLiteral("#46688D"));
-      else if (act.kind == QStringLiteral("Call")) act_colors.push_back(QStringLiteral("#2F9E66"));
+      else if (act.kind == QStringLiteral("Call") || act.kind == QStringLiteral("Check") || act.label == QStringLiteral("Limp"))
+        act_colors.push_back(QStringLiteral("#2F9E66"));
       else if (act.kind == QStringLiteral("AllIn")) act_colors.push_back(QStringLiteral("#6E1448"));
       else act_colors.push_back(QStringLiteral("#C93B4B"));
     }
