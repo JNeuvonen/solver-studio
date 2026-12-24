@@ -491,7 +491,7 @@ class TrainerModel : public QObject {
   std::thread worker_;
 
   std::mt19937_64 rng_;
-  std::array<std::vector<int>, 11> flop_bags_;
+  std::array<std::vector<int>, 26> flop_bags_;
   uint64_t hand_seq_ = 0;
 
   // Active hand state
