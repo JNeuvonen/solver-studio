@@ -200,7 +200,7 @@ class TrainerModel : public QObject {
   int evGradedCount() const noexcept { return ev_graded_count_; }
   int cachedFlopCount() const;
   int bufferedTurnCount() const;
-  int totalFlopPool() const noexcept { return static_cast<int>(flop_pool_.size()); }
+  int totalFlopPool() const noexcept { return static_cast<int>(poolForPot(pot_type_).size()); }
   bool showLifetimeStats() const noexcept { return show_lifetime_stats_; }
   void setShowLifetimeStats(bool v);
   int lifetimeDecisions() const { return history_db_.totalDecisions("Hero"); }
@@ -227,6 +227,7 @@ class TrainerModel : public QObject {
   Q_INVOKABLE void refreshResultsReport(int modeFilter = 1);
   Q_INVOKABLE void refreshHudStats(int modeFilter = 1);
   Q_INVOKABLE QVariantList getExplorerFlops() const;
+  Q_INVOKABLE int resolveFlopQuery(const QString& query) const;
   Q_INVOKABLE void openExplorer(int flopIdx = -1, int potType = -1, bool compareMode = false);
   Q_INVOKABLE void openExplorerPreflop(int stackBb, int nodeIdx = 0);
   Q_INVOKABLE void openExplorerFromDecision(int historyIndex);
@@ -453,7 +454,14 @@ class TrainerModel : public QObject {
     return 100.0;
   }
 
+  bool has_1755_pack_ = false;
   std::vector<std::array<solver::Card, 3>> flop_pool_;
+  std::vector<std::array<solver::Card, 3>> flop_pool_1755_;
+  bool uses1755Pool(int pt) const noexcept { return has_1755_pack_ && (pt == 0 || pt == 1 || pt == 2); }
+  const std::vector<std::array<solver::Card, 3>>& poolForPot(int pt) const noexcept {
+    return uses1755Pool(pt) ? flop_pool_1755_ : flop_pool_;
+  }
+  int canonicalFlop1755Index(const std::array<solver::Card, 3>& b) const noexcept;
   std::array<std::vector<float>, 26> oop_ranges_1326_;
   std::array<std::vector<float>, 26> ip_ranges_1326_;
   bool ranges_loaded_ = false;

@@ -240,16 +240,22 @@ int TrainerModel::nextShuffledFlop(int pt, solver::CardMask forbidden) {
   };
   auto is_disjoint = [&](int fi) {
     if (forbidden == 0) return true;
-    const auto& b = flop_pool_[static_cast<size_t>(fi)];
+    const auto& b = poolForPot(pt)[static_cast<size_t>(fi)];
     solver::CardMask bm = solver::card_bit(b[0]) | solver::card_bit(b[1]) | solver::card_bit(b[2]);
     return (bm & forbidden) == 0;
   };
+  const int pool_sz = static_cast<int>(poolForPot(pt).size());
 
   if (cached_only_) {
-    bag.erase(std::remove_if(bag.begin(), bag.end(), [&](int fi) { return !is_cached(fi); }), bag.end());
+    bag.erase(std::remove_if(bag.begin(), bag.end(), [&](int fi) { return fi >= pool_sz || !is_cached(fi); }), bag.end());
     if (bag.empty()) {
-      for (int fi = 0; fi < static_cast<int>(flop_pool_.size()); ++fi) {
-        if (is_cached(fi)) bag.push_back(fi);
+      if (uses1755Pool(pt)) {
+        bag.resize(static_cast<size_t>(pool_sz));
+        std::iota(bag.begin(), bag.end(), 0);
+      } else {
+        for (int fi = 0; fi < pool_sz; ++fi) {
+          if (is_cached(fi)) bag.push_back(fi);
+        }
       }
       if (!bag.empty()) std::shuffle(bag.begin(), bag.end(), rng_);
     }
@@ -262,8 +268,8 @@ int TrainerModel::nextShuffledFlop(int pt, solver::CardMask forbidden) {
     }
     // Fallback: scan all cached flops even if already popped from current bag.
     std::vector<int> all_ok;
-    for (int fi = 0; fi < static_cast<int>(flop_pool_.size()); ++fi) {
-      if (is_cached(fi) && is_disjoint(fi)) all_ok.push_back(fi);
+    for (int fi = 0; fi < pool_sz; ++fi) {
+      if (is_disjoint(fi) && (uses1755Pool(pt) || is_cached(fi))) all_ok.push_back(fi);
     }
     if (!all_ok.empty()) {
       std::uniform_int_distribution<size_t> d(0, all_ok.size() - 1);
@@ -273,7 +279,7 @@ int TrainerModel::nextShuffledFlop(int pt, solver::CardMask forbidden) {
   }
 
   if (bag.empty()) {
-    bag.resize(flop_pool_.size());
+    bag.resize(static_cast<size_t>(pool_sz));
     std::iota(bag.begin(), bag.end(), 0);
     std::shuffle(bag.begin(), bag.end(), rng_);
   }
@@ -284,7 +290,7 @@ int TrainerModel::nextShuffledFlop(int pt, solver::CardMask forbidden) {
       return fi;
     }
   }
-  for (int fi = 0; fi < static_cast<int>(flop_pool_.size()); ++fi) {
+  for (int fi = 0; fi < pool_sz; ++fi) {
     if (is_disjoint(fi)) return fi;
   }
   return -1;
@@ -432,6 +438,67 @@ void TrainerModel::buildFlopPool() {
     };
     flop_pool_.push_back(b);
   }
+
+  flop_pool_1755_.clear();
+  flop_pool_1755_.reserve(1755);
+  for (int r0 = 12; r0 >= 0; --r0) {
+    for (int r1 = r0; r1 >= 0; --r1) {
+      for (int r2 = r1; r2 >= 0; --r2) {
+        if (r0 == r1 && r1 == r2) {
+          flop_pool_1755_.push_back({solver::make_card(r0, 3), solver::make_card(r1, 2), solver::make_card(r2, 1)});
+        } else if (r0 == r1) {
+          flop_pool_1755_.push_back({solver::make_card(r0, 3), solver::make_card(r1, 2), solver::make_card(r2, 3)});
+          flop_pool_1755_.push_back({solver::make_card(r0, 3), solver::make_card(r1, 2), solver::make_card(r2, 1)});
+        } else if (r1 == r2) {
+          flop_pool_1755_.push_back({solver::make_card(r0, 3), solver::make_card(r1, 3), solver::make_card(r2, 2)});
+          flop_pool_1755_.push_back({solver::make_card(r0, 3), solver::make_card(r1, 2), solver::make_card(r2, 1)});
+        } else {
+          flop_pool_1755_.push_back({solver::make_card(r0, 3), solver::make_card(r1, 3), solver::make_card(r2, 3)});
+          flop_pool_1755_.push_back({solver::make_card(r0, 3), solver::make_card(r1, 3), solver::make_card(r2, 2)});
+          flop_pool_1755_.push_back({solver::make_card(r0, 3), solver::make_card(r1, 2), solver::make_card(r2, 3)});
+          flop_pool_1755_.push_back({solver::make_card(r0, 2), solver::make_card(r1, 3), solver::make_card(r2, 3)});
+          flop_pool_1755_.push_back({solver::make_card(r0, 3), solver::make_card(r1, 2), solver::make_card(r2, 1)});
+        }
+      }
+    }
+  }
+  has_1755_pack_ = QFileInfo::exists(
+      QDir::homePath() + QStringLiteral("/.cache/solver-studio/trainer_pack_1755/pack_p0_AsAhAd.bin"));
+}
+
+int TrainerModel::canonicalFlop1755Index(const std::array<solver::Card, 3>& b) const noexcept {
+  std::array<solver::Card, 3> c = b;
+  std::sort(c.begin(), c.end(), [](solver::Card a, solver::Card d) {
+    int ra = solver::card_rank(a), rd = solver::card_rank(d);
+    if (ra != rd) return ra > rd;
+    return solver::card_suit(a) > solver::card_suit(d);
+  });
+  int r0 = solver::card_rank(c[0]), r1 = solver::card_rank(c[1]), r2 = solver::card_rank(c[2]);
+  int s0 = solver::card_suit(c[0]), s1 = solver::card_suit(c[1]), s2 = solver::card_suit(c[2]);
+  int want_s0 = 3, want_s1 = 2, want_s2 = 1;
+  if (r0 == r1 && r1 == r2) {
+    want_s0 = 3; want_s1 = 2; want_s2 = 1;
+  } else if (r0 == r1) {
+    bool flush2 = (s2 == s0 || s2 == s1);
+    want_s0 = 3; want_s1 = 2; want_s2 = flush2 ? 3 : 1;
+  } else if (r1 == r2) {
+    bool flush2 = (s0 == s1 || s0 == s2);
+    want_s0 = 3; want_s1 = flush2 ? 3 : 2; want_s2 = flush2 ? 2 : 1;
+  } else {
+    if (s0 == s1 && s1 == s2) { want_s0 = 3; want_s1 = 3; want_s2 = 3; }
+    else if (s0 == s1) { want_s0 = 3; want_s1 = 3; want_s2 = 2; }
+    else if (s0 == s2) { want_s0 = 3; want_s1 = 2; want_s2 = 3; }
+    else if (s1 == s2) { want_s0 = 2; want_s1 = 3; want_s2 = 3; }
+    else { want_s0 = 3; want_s1 = 2; want_s2 = 1; }
+  }
+  solver::Card t0 = solver::make_card(r0, want_s0);
+  solver::Card t1 = solver::make_card(r1, want_s1);
+  solver::Card t2 = solver::make_card(r2, want_s2);
+  for (int i = 0; i < static_cast<int>(flop_pool_1755_.size()); ++i) {
+    const auto& f = flop_pool_1755_[static_cast<size_t>(i)];
+    if (f[0] == t0 && f[1] == t1 && f[2] == t2) return i;
+  }
+  return -1;
 }
 
 TrainerModel::PotSpec TrainerModel::potSpec(int pt) const {
@@ -595,6 +662,15 @@ QString TrainerModel::turnCacheDir() const {
 }
 
 QString TrainerModel::diskCachePath(int pt, int flop_idx) const {
+  if (uses1755Pool(pt) && flop_idx >= 0 && flop_idx < static_cast<int>(flop_pool_1755_.size())) {
+    const auto& b = flop_pool_1755_[static_cast<size_t>(flop_idx)];
+    return QString("%1/.cache/solver-studio/trainer_pack_1755/pack_p%2_%3%4%5.bin")
+        .arg(QDir::homePath())
+        .arg(pt)
+        .arg(QString::fromStdString(solver::card_to_str(b[0])))
+        .arg(QString::fromStdString(solver::card_to_str(b[1])))
+        .arg(QString::fromStdString(solver::card_to_str(b[2])));
+  }
   if (pt >= 20 && pt <= 25) {
     return QString("%1/.cache/solver-studio/trainer_pack_50bb/pack_p%2_f%3.bin")
         .arg(QDir::homePath())
@@ -643,7 +719,9 @@ std::shared_ptr<CachedFlopSolution> TrainerModel::loadFlopFromDisk(int pt, int f
   if (!QFileInfo::exists(qpath)) return nullptr;
 
   const PotSpec sp = potSpec(pt);
-  const auto board = flop_pool_[static_cast<size_t>(flop_idx)];
+  const auto& pool = poolForPot(pt);
+  if (flop_idx < 0 || flop_idx >= static_cast<int>(pool.size())) return nullptr;
+  const auto board = pool[static_cast<size_t>(flop_idx)];
   const solver::CardMask bmask =
       solver::card_bit(board[0]) | solver::card_bit(board[1]) | solver::card_bit(board[2]);
 
@@ -1019,6 +1097,7 @@ int TrainerModel::cachedFlopCount() const {
     if (!d.exists()) return 0;
     return static_cast<int>(d.entryList(QStringList{QStringLiteral("flop_*.plostr")}, QDir::Files).size());
   }
+  if (uses1755Pool(pot_type_)) return static_cast<int>(flop_pool_1755_.size());
   int cnt = 0;
   for (int fi = 0; fi < static_cast<int>(flop_pool_.size()); ++fi) {
     bool in_mem = false;
@@ -1116,11 +1195,12 @@ void TrainerModel::startNewHand() {
   }
 
   busy_ = true;
+  const auto& p_board = poolForPot(pt)[static_cast<size_t>(fi)];
   busy_text_ = QString("Solving %1 flop %2%3%4 on GPU...")
                    .arg(potSpec(pt).name)
-                   .arg(QString::fromStdString(solver::card_to_str(flop_pool_[fi][0])))
-                   .arg(QString::fromStdString(solver::card_to_str(flop_pool_[fi][1])))
-                   .arg(QString::fromStdString(solver::card_to_str(flop_pool_[fi][2])));
+                   .arg(QString::fromStdString(solver::card_to_str(p_board[0])))
+                   .arg(QString::fromStdString(solver::card_to_str(p_board[1])))
+                   .arg(QString::fromStdString(solver::card_to_str(p_board[2])));
   waiting_for_hero_ = false;
   emit stateChanged();
 
@@ -1159,7 +1239,7 @@ std::shared_ptr<CachedFlopSolution> TrainerModel::solveFlopSync(int pt, int flop
 
   const auto t0 = std::chrono::steady_clock::now();
   const PotSpec sp = potSpec(pt);
-  const auto board = flop_pool_[static_cast<size_t>(flop_idx)];
+  const auto board = poolForPot(pt)[static_cast<size_t>(flop_idx)];
   const solver::CardMask bmask =
       solver::card_bit(board[0]) | solver::card_bit(board[1]) | solver::card_bit(board[2]);
 
@@ -1411,7 +1491,7 @@ void TrainerModel::ensureTurnBuffer(int pt, int flop_idx, int32_t exit_nid, floa
                                     const std::vector<float>& oop_reach,
                                     const std::vector<float>& ip_reach) {
   if (!buffer_turns_) return;
-  const auto& fboard = flop_pool_[static_cast<size_t>(flop_idx)];
+  const auto& fboard = poolForPot(pt)[static_cast<size_t>(flop_idx)];
   const solver::CardMask fmask =
       solver::card_bit(fboard[0]) | solver::card_bit(fboard[1]) | solver::card_bit(fboard[2]);
 
@@ -2279,11 +2359,12 @@ void TrainerModel::transitionPreflopToPostflop(int target_pt) {
   }
 
   busy_ = true;
+  const auto& p_board = poolForPot(target_pt)[static_cast<size_t>(fi)];
   busy_text_ = QString("Solving %1 flop %2%3%4 on GPU...")
                    .arg(potSpec(target_pt).name)
-                   .arg(QString::fromStdString(solver::card_to_str(flop_pool_[fi][0])))
-                   .arg(QString::fromStdString(solver::card_to_str(flop_pool_[fi][1])))
-                   .arg(QString::fromStdString(solver::card_to_str(flop_pool_[fi][2])));
+                   .arg(QString::fromStdString(solver::card_to_str(p_board[0])))
+                   .arg(QString::fromStdString(solver::card_to_str(p_board[1])))
+                   .arg(QString::fromStdString(solver::card_to_str(p_board[2])));
   waiting_for_hero_ = false;
   emit stateChanged();
 
@@ -3612,21 +3693,113 @@ void TrainerModel::refreshHudStats(int modeFilter) {
 }
 
 QVariantList TrainerModel::getExplorerFlops() const {
+  const auto& pool = poolForPot(exp_pot_type_);
+  const bool is1755 = uses1755Pool(exp_pot_type_);
   QVariantList out;
-  out.reserve(static_cast<int>(flop_pool_.size()));
-  for (int fi = 0; fi < static_cast<int>(flop_pool_.size()); ++fi) {
-    const auto& b = flop_pool_[static_cast<size_t>(fi)];
+  out.reserve(static_cast<int>(pool.size()));
+  for (int fi = 0; fi < static_cast<int>(pool.size()); ++fi) {
+    const auto& b = pool[static_cast<size_t>(fi)];
+    int r0 = solver::card_rank(b[0]), r1 = solver::card_rank(b[1]), r2 = solver::card_rank(b[2]);
+    int s0 = solver::card_suit(b[0]), s1 = solver::card_suit(b[1]), s2 = solver::card_suit(b[2]);
+    int tex = (s0 == s1 && s1 == s2) ? 2 : ((s0 == s1 || s1 == s2 || s0 == s2) ? 1 : 0);  // 0=rb, 1=tt, 2=mono
+    int paired = (r0 == r1 && r1 == r2) ? 2 : ((r0 == r1 || r1 == r2 || r0 == r2) ? 1 : 0);
+    bool conn = (paired == 0) && ((r0 - r2) <= 4 || (r0 == 12 && r1 <= 3));
+    bool bw = ((r0 >= 8) + (r1 >= 8) + (r2 >= 8)) >= 2;
+    bool wheel = ((r0 == 12 || r0 <= 3) + (r1 == 12 || r1 <= 3) + (r2 == 12 || r2 <= 3)) >= 2;
+
     QVariantMap m;
     m["idx"] = fi;
     m["label"] = QString::fromStdString(
         solver::card_to_str(b[0]) + solver::card_to_str(b[1]) + solver::card_to_str(b[2]));
-    m["has100"] = QFileInfo::exists(diskCachePath(0, fi));
-    m["has200"] = QFileInfo::exists(diskCachePath(4, fi));
-    m["hasSrp"] = QFileInfo::exists(diskCachePath(1, fi));
-    m["has4bp"] = QFileInfo::exists(diskCachePath(2, fi));
+    m["r0"] = r0;
+    m["r1"] = r1;
+    m["r2"] = r2;
+    m["tex"] = tex;
+    m["paired"] = paired;
+    m["conn"] = conn;
+    m["bw"] = bw;
+    m["wheel"] = wheel;
+    if (!is1755) {
+      m["has100"] = QFileInfo::exists(diskCachePath(0, fi));
+      m["has200"] = QFileInfo::exists(diskCachePath(4, fi));
+      m["hasSrp"] = QFileInfo::exists(diskCachePath(1, fi));
+      m["has4bp"] = QFileInfo::exists(diskCachePath(2, fi));
+    }
     out.push_back(m);
   }
   return out;
+}
+
+int TrainerModel::resolveFlopQuery(const QString& query) const {
+  QString q = query.trimmed();
+  if (q.isEmpty()) return -1;
+  QString compact;
+  for (QChar ch : q) {
+    if (!ch.isSpace()) compact.append(ch);
+  }
+  auto rank_from_ch = [](QChar ch) -> int {
+    const QString k = QStringLiteral("23456789TJQKA");
+    return k.indexOf(ch.toUpper());
+  };
+  auto suit_from_ch = [](QChar ch) -> int {
+    switch (ch.toLower().toLatin1()) {
+      case 'c': return 0;
+      case 'd': return 1;
+      case 'h': return 2;
+      case 's': return 3;
+      default: return -1;
+    }
+  };
+
+  // Case 1: Exact 6-char flop with suits (e.g. "AhKh2d", "7c2dKs") -> exact suit-isomorphic canonical lookup!
+  if (compact.size() == 6) {
+    int r0 = rank_from_ch(compact[0]), s0 = suit_from_ch(compact[1]);
+    int r1 = rank_from_ch(compact[2]), s1 = suit_from_ch(compact[3]);
+    int r2 = rank_from_ch(compact[4]), s2 = suit_from_ch(compact[5]);
+    if (r0 >= 0 && s0 >= 0 && r1 >= 0 && s1 >= 0 && r2 >= 0 && s2 >= 0) {
+      std::array<solver::Card, 3> b = {solver::make_card(r0, s0), solver::make_card(r1, s1), solver::make_card(r2, s2)};
+      if (b[0] != b[1] && b[1] != b[2] && b[0] != b[2]) {
+        if (uses1755Pool(exp_pot_type_)) return canonicalFlop1755Index(b);
+        int c1755 = canonicalFlop1755Index(b);
+        if (c1755 >= 0) {
+          const auto& cb = flop_pool_1755_[static_cast<size_t>(c1755)];
+          for (int i = 0; i < static_cast<int>(flop_pool_.size()); ++i) {
+            if (canonicalFlop1755Index(flop_pool_[static_cast<size_t>(i)]) == c1755) return i;
+          }
+          (void)cb;
+        }
+      }
+    }
+  }
+
+  // Case 2: 3 ranks + optional texture suffix (e.g. "K72", "K72r", "K72rb", "K72tt", "K72fd", "K72m", "K72mono")
+  if (compact.size() >= 3) {
+    int r0 = rank_from_ch(compact[0]), r1 = rank_from_ch(compact[1]), r2 = rank_from_ch(compact[2]);
+    if (r0 >= 0 && r1 >= 0 && r2 >= 0) {
+      QString suf = compact.mid(3).toLower();
+      int want_tex = -1;  // -1=any, 0=rb, 1=tt, 2=mono
+      if (suf == "r" || suf == "rb" || suf == "rainbow") want_tex = 0;
+      else if (suf == "tt" || suf == "fd" || suf == "twotone" || suf == "2t") want_tex = 1;
+      else if (suf == "m" || suf == "mono" || suf == "monotone") want_tex = 2;
+      else if (!suf.isEmpty()) return -1;
+
+      std::array<int, 3> rs = {r0, r1, r2};
+      std::sort(rs.begin(), rs.end(), std::greater<int>());
+      const auto& pool = poolForPot(exp_pot_type_);
+      int fallback = -1;
+      for (int i = 0; i < static_cast<int>(pool.size()); ++i) {
+        const auto& b = pool[static_cast<size_t>(i)];
+        if (solver::card_rank(b[0]) == rs[0] && solver::card_rank(b[1]) == rs[1] && solver::card_rank(b[2]) == rs[2]) {
+          int s0 = solver::card_suit(b[0]), s1 = solver::card_suit(b[1]), s2 = solver::card_suit(b[2]);
+          int tex = (s0 == s1 && s1 == s2) ? 2 : ((s0 == s1 || s1 == s2 || s0 == s2) ? 1 : 0);
+          if (want_tex < 0 || tex == want_tex) return i;
+          if (fallback < 0) fallback = i;
+        }
+      }
+      return fallback;
+    }
+  }
+  return -1;
 }
 
 QVariantMap TrainerModel::currentPlo4ExplorerContext() const {
@@ -3750,19 +3923,21 @@ void TrainerModel::openExplorer(int flopIdx, int potType, bool compareMode) {
     return;
   }
 
-  if (flopIdx >= 0 && flopIdx < static_cast<int>(flop_pool_.size())) {
-    exp_flop_idx_ = flopIdx;
-  } else if (cur_flop_) {
-    exp_flop_idx_ = cur_flop_->flop_idx;
-  } else {
-    exp_flop_idx_ = 0;
-  }
   if (potType == 0 || potType == 1 || potType == 2 || potType == 4 || potType == 9 || potType == 10) {
     exp_pot_type_ = potType;
   } else {
     exp_pot_type_ = (pot_type_ == 0 || pot_type_ == 1 || pot_type_ == 2 || pot_type_ == 4 || pot_type_ == 9 || pot_type_ == 10)
                         ? pot_type_
                         : 0;
+  }
+  const auto& target_pool = poolForPot(exp_pot_type_);
+  if (flopIdx >= 0 && flopIdx < static_cast<int>(target_pool.size())) {
+    exp_flop_idx_ = flopIdx;
+  } else if (cur_flop_ && cur_flop_->flop_idx >= 0 && cur_flop_->flop_idx < static_cast<int>(target_pool.size()) &&
+             uses1755Pool(cur_flop_->pot_type) == uses1755Pool(exp_pot_type_)) {
+    exp_flop_idx_ = cur_flop_->flop_idx;
+  } else {
+    exp_flop_idx_ = 0;
   }
   exp_compare_ = compareMode;
   exp_street_ = 0;
@@ -3776,7 +3951,7 @@ void TrainerModel::openExplorer(int flopIdx, int potType, bool compareMode) {
   exp_flop_sol_.reset();
   exp_turn_sol_.reset();
   exp_river_sol_.reset();
-  const auto& b = flop_pool_[static_cast<size_t>(exp_flop_idx_)];
+  const auto& b = target_pool[static_cast<size_t>(exp_flop_idx_)];
   exp_board_ = {b[0], b[1], b[2], 0, 0};
   exp_action_path_.clear();
   rebuildExplorerState();
@@ -3871,7 +4046,8 @@ void TrainerModel::openExplorerFromDecision(int historyIndex) {
 }
 
 void TrainerModel::setExplorerFlop(int flopIdx) {
-  if (flopIdx < 0 || flopIdx >= static_cast<int>(flop_pool_.size())) return;
+  const auto& pool = poolForPot(exp_pot_type_);
+  if (flopIdx < 0 || flopIdx >= static_cast<int>(pool.size())) return;
   exp_flop_idx_ = flopIdx;
   exp_street_ = 0;
   exp_node_id_ = 0;
@@ -3880,7 +4056,7 @@ void TrainerModel::setExplorerFlop(int flopIdx) {
   exp_flop_sol_.reset();
   exp_turn_sol_.reset();
   exp_river_sol_.reset();
-  const auto& b = flop_pool_[static_cast<size_t>(exp_flop_idx_)];
+  const auto& b = pool[static_cast<size_t>(exp_flop_idx_)];
   exp_board_ = {b[0], b[1], b[2], 0, 0};
   exp_action_path_.clear();
   rebuildExplorerState();
@@ -3888,6 +4064,8 @@ void TrainerModel::setExplorerFlop(int flopIdx) {
 
 void TrainerModel::setExplorerPotType(int pt) {
   if (pt != 0 && pt != 1 && pt != 2 && pt != 4 && pt != 9 && pt != 10) return;
+  const bool was1755 = uses1755Pool(exp_pot_type_);
+  const bool now1755 = uses1755Pool(pt);
   exp_pot_type_ = pt;
   exp_compare_ = false;
   exp_street_ = 0;
@@ -3898,6 +4076,24 @@ void TrainerModel::setExplorerPotType(int pt) {
   exp_turn_sol_.reset();
   exp_river_sol_.reset();
   exp_action_path_.clear();
+  const auto& pool = poolForPot(exp_pot_type_);
+  if (was1755 != now1755) {
+    int mapped = 0;
+    if (now1755 && exp_board_[0] != exp_board_[1]) {
+      int c = canonicalFlop1755Index({exp_board_[0], exp_board_[1], exp_board_[2]});
+      if (c >= 0) mapped = c;
+    } else if (!now1755 && exp_board_[0] != exp_board_[1]) {
+      int c = canonicalFlop1755Index({exp_board_[0], exp_board_[1], exp_board_[2]});
+      for (int i = 0; i < static_cast<int>(flop_pool_.size()); ++i) {
+        if (canonicalFlop1755Index(flop_pool_[static_cast<size_t>(i)]) == c) { mapped = i; break; }
+      }
+    }
+    exp_flop_idx_ = std::clamp(mapped, 0, static_cast<int>(pool.size()) - 1);
+  } else if (exp_flop_idx_ < 0 || exp_flop_idx_ >= static_cast<int>(pool.size())) {
+    exp_flop_idx_ = 0;
+  }
+  const auto& b = pool[static_cast<size_t>(exp_flop_idx_)];
+  exp_board_ = {b[0], b[1], b[2], 0, 0};
   rebuildExplorerState();
 }
 
@@ -3922,14 +4118,30 @@ void TrainerModel::swapExplorerStack(int targetStackBb) {
     return;
   }
 
-  // Postflop: preserve the exact flop & replay exp_action_path_ onto the target stack's tree
+  // Postflop: preserve the exact flop (mapping between 1755 and 50 pools if needed) & replay exp_action_path_
   const QStringList saved_path = exp_action_path_;
+  const bool was1755 = uses1755Pool(exp_pot_type_);
+  const bool now1755 = uses1755Pool(new_pt);
   exp_pot_type_ = new_pt;
   exp_street_ = 0;
   exp_node_id_ = 0;
   exp_flop_sol_.reset();
   exp_turn_sol_.reset();
   exp_river_sol_.reset();
+  if (was1755 != now1755) {
+    int mapped = 0;
+    int c = canonicalFlop1755Index({exp_board_[0], exp_board_[1], exp_board_[2]});
+    if (now1755 && c >= 0) {
+      mapped = c;
+    } else if (!now1755 && c >= 0) {
+      for (int i = 0; i < static_cast<int>(flop_pool_.size()); ++i) {
+        if (canonicalFlop1755Index(flop_pool_[static_cast<size_t>(i)]) == c) { mapped = i; break; }
+      }
+    }
+    exp_flop_idx_ = std::clamp(mapped, 0, static_cast<int>(poolForPot(exp_pot_type_).size()) - 1);
+    const auto& nb = poolForPot(exp_pot_type_)[static_cast<size_t>(exp_flop_idx_)];
+    exp_board_ = {nb[0], nb[1], nb[2], 0, 0};
+  }
 
   // Load target stack's flop solution (memory or disk)
   {
@@ -5055,17 +5267,35 @@ QVariantMap TrainerModel::buildExplorerPanel(int pt, int flop_idx, const QString
   panel["potName"] = sp.name;
   panel["loaded"] = false;
 
+  // Map flop_idx safely if comparing a 1755-pool pot (100bb) with a 50-pool pot (200bb).
+  int eff_fi = flop_idx;
+  const auto& target_pool = poolForPot(pt);
+  if (eff_fi < 0 || eff_fi >= static_cast<int>(target_pool.size())) {
+    int c = canonicalFlop1755Index({exp_board_[0], exp_board_[1], exp_board_[2]});
+    eff_fi = 0;
+    if (uses1755Pool(pt) && c >= 0) {
+      eff_fi = c;
+    } else if (!uses1755Pool(pt) && c >= 0) {
+      for (int i = 0; i < static_cast<int>(flop_pool_.size()); ++i) {
+        if (canonicalFlop1755Index(flop_pool_[static_cast<size_t>(i)]) == c) { eff_fi = i; break; }
+      }
+    }
+  } else if (uses1755Pool(pt) && !uses1755Pool(exp_pot_type_) && eff_fi < static_cast<int>(flop_pool_.size())) {
+    int c = canonicalFlop1755Index(flop_pool_[static_cast<size_t>(eff_fi)]);
+    if (c >= 0) eff_fi = c;
+  }
+
   std::shared_ptr<CachedFlopSolution> sol;
   {
     std::lock_guard<std::mutex> lk(cache_mu_);
-    auto it = flop_cache_.find({pt, flop_idx});
+    auto it = flop_cache_.find({pt, eff_fi});
     if (it != flop_cache_.end()) sol = it->second;
   }
   if (!sol) {
-    sol = loadFlopFromDisk(pt, flop_idx);
+    sol = loadFlopFromDisk(pt, eff_fi);
     if (sol) {
       std::lock_guard<std::mutex> lk(cache_mu_);
-      flop_cache_[{pt, flop_idx}] = sol;
+      flop_cache_[{pt, eff_fi}] = sol;
     }
   }
   if (!sol) return panel;

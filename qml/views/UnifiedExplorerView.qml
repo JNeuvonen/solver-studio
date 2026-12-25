@@ -530,11 +530,17 @@ Item {
     }
     property bool flopPickerOpen: false
     property string flopSearchText: ""
-    property int flopTexFilter: 0  // 0=All, 1=Rainbow, 2=TwoTone, 3=Mono, 4=Paired
+    property int flopTexFilter: 0  // 0=All, 1=Rainbow, 2=TwoTone, 3=Mono, 4=Paired, 5=Trips, 6=A-high, 7=K-high, 8=Low<=9, 9=Conn, 10=Broadway
     property var flopListCache: tr.getExplorerFlops()
+    property var filteredFlops: computeFilteredFlops(flopListCache, flopSearchText, flopTexFilter)
 
     onCurPtChanged: flopListCache = tr.getExplorerFlops()
-    onFlopPickerOpenChanged: if (flopPickerOpen) flopListCache = tr.getExplorerFlops()
+    onFlopPickerOpenChanged: {
+        if (flopPickerOpen) {
+            flopListCache = tr.getExplorerFlops()
+            Qt.callLater(function() { flopSearchInput.forceActiveFocus(); flopSearchInput.selectAll() })
+        }
+    }
 
     Keys.onPressed: (event) => {
         if (flopSearchInput.activeFocus || rangeSearchInput.activeFocus) return
@@ -551,6 +557,9 @@ Item {
                 tr.setExplorerComparePair(potTypeFor(100, Math.max(1, nlheSpot)),
                                           potTypeFor(200, Math.max(1, nlheSpot)))
             }
+            event.accepted = true
+        } else if (event.key === Qt.Key_B && !isPlo4 && (curStreet >= 0 || isCompare)) {
+            flopPickerOpen = !flopPickerOpen
             event.accepted = true
         } else if (event.key === Qt.Key_D && !isPlo4 && isCompare) {
             deltaMode = !deltaMode
@@ -624,24 +633,127 @@ Item {
         }
     }
 
-    function flopMatchesFilter(boardStr) {
-        if (!boardStr || boardStr.length < 6) return false
-        var q = flopSearchText.trim().toUpperCase().replace(/\s+/g, "")
-        if (q.length > 0) {
-            var ranks = (boardStr.charAt(0) + boardStr.charAt(2) + boardStr.charAt(4)).toUpperCase()
-            var full = boardStr.toUpperCase()
-            if (full.indexOf(q) < 0 && ranks.indexOf(q) < 0) return false
+    function flopMatchesToken(item, rawTok) {
+        var tok = rawTok.trim().toLowerCase()
+        if (!tok) return true
+        var neg = false
+        if (tok.charAt(0) === '!' || tok.charAt(0) === '-') {
+            neg = true
+            tok = tok.substring(1)
+            if (!tok) return true
         }
-        if (flopTexFilter === 0) return true
-        var r0 = boardStr.charAt(0), r1 = boardStr.charAt(2), r2 = boardStr.charAt(4)
-        var s0 = boardStr.charAt(1), s1 = boardStr.charAt(3), s2 = boardStr.charAt(5)
-        var uniqSuits = (s0 === s1 && s1 === s2) ? 1 : (s0 === s1 || s1 === s2 || s0 === s2) ? 2 : 3
-        var paired = (r0 === r1 || r1 === r2 || r0 === r2)
-        if (flopTexFilter === 1) return uniqSuits === 3
-        if (flopTexFilter === 2) return uniqSuits === 2
-        if (flopTexFilter === 3) return uniqSuits === 1
-        if (flopTexFilter === 4) return paired
-        return true
+        var bStr = String(item.label || "")
+        var r0 = Number(item.r0 !== undefined ? item.r0 : 0)
+        var r1 = Number(item.r1 !== undefined ? item.r1 : 0)
+        var r2 = Number(item.r2 !== undefined ? item.r2 : 0)
+        var tex = Number(item.tex !== undefined ? item.tex : 0)       // 0=rb, 1=tt, 2=mono
+        var paired = Number(item.paired !== undefined ? item.paired : 0) // 0=no, 1=pair, 2=trips
+        var conn = Boolean(item.conn)
+        var bw = Boolean(item.bw)
+        var wheel = Boolean(item.wheel)
+
+        var ok = false
+        if (tok === "rb" || tok === "rainbow" || tok === "r") ok = (tex === 0)
+        else if (tok === "tt" || tok === "twotone" || tok === "2t" || tok === "fd") ok = (tex === 1)
+        else if (tok === "mono" || tok === "monotone" || tok === "m") ok = (tex === 2)
+        else if (tok === "paired" || tok === "pair" || tok === "p") ok = (paired >= 1)
+        else if (tok === "trips" || tok === "trip" || tok === "t") ok = (paired === 2)
+        else if (tok === "unpaired" || tok === "up") ok = (paired === 0)
+        else if (tok === "conn" || tok === "connected") ok = conn
+        else if (tok === "bw" || tok === "broadway") ok = bw
+        else if (tok === "wheel") ok = wheel
+        else if (tok === "dry") ok = (tex === 0 && paired === 0 && !conn)
+        else if (tok === "wet") ok = (tex >= 1 && conn)
+        else if (tok === "low") ok = (r0 <= 7)                 // 9-high or lower
+        else if (tok === "mid") ok = (r0 >= 8 && r0 <= 10)     // T..Q high
+        else if (tok === "high") ok = (r0 >= 11)               // K or A high
+        else if (tok === "ahigh" || tok === "a-high" || tok === "ace") ok = (r0 === 12)
+        else if (tok === "khigh" || tok === "k-high" || tok === "king") ok = (r0 === 11)
+        else if (tok === "qhigh" || tok === "q-high" || tok === "queen") ok = (r0 === 10)
+        else if (tok === "jhigh" || tok === "j-high" || tok === "jack") ok = (r0 === 9)
+        else if (tok === "thigh" || tok === "t-high" || tok === "ten") ok = (r0 === 8)
+        else {
+            var ranksStr = (bStr.charAt(0) + bStr.charAt(2) + bStr.charAt(4)).toUpperCase()
+            var fullUpper = bStr.toUpperCase()
+            var cleaned = tok.replace(/\*/g, "").toUpperCase()
+            var suffixTex = -1
+            if (cleaned.length >= 2 && /^[2-9TJQKA]+(RB|TT|FD|MONO|R|M)$/.test(cleaned)) {
+                var m = cleaned.match(/^([2-9TJQKA]+)(RB|TT|FD|MONO|R|M)$/)
+                if (m) {
+                    cleaned = m[1]
+                    var sf = m[2]
+                    suffixTex = (sf === "R" || sf === "RB") ? 0 : ((sf === "M" || sf === "MONO") ? 2 : 1)
+                }
+            }
+            if (/^[2-9TJQKA]{1,3}$/.test(cleaned)) {
+                var avail = [ranksStr.charAt(0), ranksStr.charAt(1), ranksStr.charAt(2)]
+                ok = true
+                for (var ci = 0; ci < cleaned.length; ++ci) {
+                    var pos = avail.indexOf(cleaned.charAt(ci))
+                    if (pos < 0) { ok = false; break }
+                    avail.splice(pos, 1)
+                }
+                if (ok && suffixTex >= 0) ok = (tex === suffixTex)
+            } else {
+                ok = (fullUpper.indexOf(tok.toUpperCase()) >= 0 || ranksStr.indexOf(tok.toUpperCase()) >= 0)
+            }
+        }
+        return neg ? !ok : ok
+    }
+
+    function computeFilteredFlops(list, query, texFilter) {
+        if (!list || list.length === 0) return []
+        var q = String(query || "").trim()
+        var exactIdx = (q.length >= 3) ? tr.resolveFlopQuery(q) : -1
+
+        var orGroups = []
+        if (q.length > 0) {
+            var parts = q.split(",")
+            for (var pi = 0; pi < parts.length; ++pi) {
+                var toks = parts[pi].trim().split(/\s+/).filter(function(s) { return s.length > 0 })
+                if (toks.length > 0) orGroups.push(toks)
+            }
+        }
+
+        var out = []
+        var exactItem = null
+        for (var i = 0; i < list.length; ++i) {
+            var it = list[i]
+            var idx = Number(it.idx)
+            var tex = Number(it.tex !== undefined ? it.tex : 0)
+            var paired = Number(it.paired !== undefined ? it.paired : 0)
+            var r0 = Number(it.r0 !== undefined ? it.r0 : 0)
+
+            if (texFilter === 1 && tex !== 0) continue
+            if (texFilter === 2 && tex !== 1) continue
+            if (texFilter === 3 && tex !== 2) continue
+            if (texFilter === 4 && paired < 1) continue
+            if (texFilter === 5 && paired !== 2) continue
+            if (texFilter === 6 && r0 !== 12) continue
+            if (texFilter === 7 && r0 !== 11) continue
+            if (texFilter === 8 && r0 > 7) continue
+            if (texFilter === 9 && !Boolean(it.conn)) continue
+            if (texFilter === 10 && !Boolean(it.bw)) continue
+
+            if (idx === exactIdx) {
+                exactItem = it
+                continue
+            }
+            if (orGroups.length > 0) {
+                var matchedAny = false
+                for (var g = 0; g < orGroups.length; ++g) {
+                    var allToks = true
+                    for (var t = 0; t < orGroups[g].length; ++t) {
+                        if (!flopMatchesToken(it, orGroups[g][t])) { allToks = false; break }
+                    }
+                    if (allToks) { matchedAny = true; break }
+                }
+                if (!matchedAny) continue
+            }
+            out.push(it)
+        }
+        if (exactItem) out.unshift(exactItem)
+        return out
     }
 
     Component.onCompleted: {
@@ -906,7 +1018,7 @@ Item {
                             anchors.centerIn: parent
                             spacing: 6
                             Text {
-                                text: "Board:"
+                                text: "Board [B]:"
                                 color: Theme.textMuted
                                 font.pixelSize: 11
                                 anchors.verticalCenter: parent.verticalCenter
@@ -1079,11 +1191,11 @@ Item {
             Layout.fillHeight: true
             spacing: 10
 
-            // 3a. Searchable Flop Picker Drawer (collapsible)
+            // 3a. Fast 1,755-Flop Search & Syntax Browser Drawer (virtualized GridView)
             Rectangle {
                 visible: flopPickerOpen
                 Layout.fillWidth: true
-                Layout.preferredHeight: 220
+                Layout.preferredHeight: 270
                 radius: 10
                 color: Theme.bgSurface
                 border.color: "#3B82F6"
@@ -1099,112 +1211,163 @@ Item {
                         spacing: 8
                         TextField {
                             id: flopSearchInput
-                            Layout.preferredWidth: 190
+                            Layout.preferredWidth: 310
                             Layout.preferredHeight: 28
-                            placeholderText: "Search flop (e.g. AK7, AsKd)..."
+                            placeholderText: "Flop / syntax: AhKh2d, K72r, A* tt, low conn, 77*, !paired [Enter]"
                             text: flopSearchText
                             onTextChanged: flopSearchText = text
+                            onAccepted: {
+                                var exact = tr.resolveFlopQuery(flopSearchText)
+                                if (exact >= 0) {
+                                    selectedCellIdx = -1
+                                    flopPickerOpen = false
+                                    tr.setExplorerFlop(exact)
+                                } else if (filteredFlops.length > 0) {
+                                    selectedCellIdx = -1
+                                    flopPickerOpen = false
+                                    tr.setExplorerFlop(Number(filteredFlops[0].idx))
+                                }
+                            }
                             color: Theme.textPrimary
                             font.family: Theme.fontMono
                             font.pixelSize: 11
                             background: Rectangle {
                                 radius: 6
                                 color: Theme.bgCanvas
-                                border.color: flopSearchInput.activeFocus ? Theme.accent : Theme.borderSubtle
+                                border.color: flopSearchInput.activeFocus ? "#38BDF8" : Theme.borderSubtle
                             }
                         }
-                        Row {
-                            Layout.preferredWidth: implicitWidth
-                            spacing: 4
-                            Repeater {
-                                model: [
-                                    { id: 0, lbl: "All" },
-                                    { id: 1, lbl: "Rainbow" },
-                                    { id: 2, lbl: "Two-Tone" },
-                                    { id: 3, lbl: "Monotone" },
-                                    { id: 4, lbl: "Paired" }
-                                ]
-                                Rectangle {
-                                    height: 26
-                                    width: tfLbl.implicitWidth + 14
-                                    radius: 5
-                                    color: flopTexFilter === modelData.id ? Theme.accent : Theme.bgElevated
-                                    border.color: flopTexFilter === modelData.id ? Theme.accentHover : Theme.borderSubtle
-                                    Text {
-                                        id: tfLbl
-                                        anchors.centerIn: parent
-                                        text: modelData.lbl
-                                        color: flopTexFilter === modelData.id ? "#FFFFFF" : Theme.textSecondary
-                                        font.pixelSize: 11
-                                        font.weight: Font.Medium
-                                    }
-                                    MouseArea {
-                                        anchors.fill: parent
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: flopTexFilter = modelData.id
+                        Rectangle {
+                            visible: flopSearchText.length > 0 || flopTexFilter !== 0
+                            height: 26; width: 48; radius: 5
+                            color: Theme.bgElevated; border.color: Theme.borderSubtle
+                            Text { anchors.centerIn: parent; text: "Clear"; color: Theme.textSecondary; font.pixelSize: 10; font.weight: Font.Bold }
+                            MouseArea {
+                                anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                                onClicked: { flopSearchText = ""; flopTexFilter = 0 }
+                            }
+                        }
+                        Rectangle {
+                            visible: filteredFlops.length > 0
+                            height: 26; width: rndFlopLbl.implicitWidth + 16; radius: 5
+                            color: rndFlopMa.containsMouse ? "#1E3A5F" : Theme.bgElevated
+                            border.color: "#38BDF8"; border.width: 1
+                            Text {
+                                id: rndFlopLbl; anchors.centerIn: parent
+                                text: "🎲 Random"
+                                color: "#93C5FD"; font.pixelSize: 10; font.weight: Font.Bold
+                            }
+                            MouseArea {
+                                id: rndFlopMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    if (filteredFlops.length > 0) {
+                                        var ri = Math.floor(Math.random() * filteredFlops.length)
+                                        selectedCellIdx = -1
+                                        flopPickerOpen = false
+                                        tr.setExplorerFlop(Number(filteredFlops[ri].idx))
                                     }
                                 }
                             }
                         }
                         Item { Layout.fillWidth: true }
                         Text {
-                            text: "Click any flop to load instantly"
+                            text: filteredFlops.length + " / " + flopListCache.length + " flops  ·  Enter to load top match"
                             color: Theme.textMuted
-                            font.pixelSize: 11
+                            font.family: Theme.fontMono
+                            font.pixelSize: 10
                         }
                     }
 
-                    Flickable {
+                    Flow {
+                        Layout.fillWidth: true
+                        spacing: 4
+                        Repeater {
+                            model: [
+                                { id: 0,  lbl: "All" },
+                                { id: 1,  lbl: "Rainbow" },
+                                { id: 2,  lbl: "Two-Tone" },
+                                { id: 3,  lbl: "Monotone" },
+                                { id: 4,  lbl: "Paired" },
+                                { id: 5,  lbl: "Trips" },
+                                { id: 6,  lbl: "A-high" },
+                                { id: 7,  lbl: "K-high" },
+                                { id: 8,  lbl: "Low ≤9" },
+                                { id: 9,  lbl: "Connected" },
+                                { id: 10, lbl: "Broadway" }
+                            ]
+                            Rectangle {
+                                height: 24
+                                width: tfLbl.implicitWidth + 14
+                                radius: 5
+                                color: flopTexFilter === modelData.id ? Theme.accent : Theme.bgElevated
+                                border.color: flopTexFilter === modelData.id ? Theme.accentHover : Theme.borderSubtle
+                                Text {
+                                    id: tfLbl
+                                    anchors.centerIn: parent
+                                    text: modelData.lbl
+                                    color: flopTexFilter === modelData.id ? "#FFFFFF" : Theme.textSecondary
+                                    font.pixelSize: 10
+                                    font.weight: Font.Medium
+                                }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: flopTexFilter = modelData.id
+                                }
+                            }
+                        }
+                    }
+
+                    GridView {
+                        id: flopGridView
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         clip: true
-                        contentWidth: width
-                        contentHeight: flopGridFlow.implicitHeight
+                        cellWidth: 84
+                        cellHeight: 34
+                        model: root.filteredFlops
                         ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
-                        Flow {
-                            id: flopGridFlow
-                            width: parent.width
-                            spacing: 6
-                            Repeater {
-                                model: root.flopListCache
-                                Rectangle {
-                                    id: flopPill
-                                    required property var modelData
-                                    property string bStr: String(flopPill.modelData.label || "")
-                                    property int fIdx: Number(flopPill.modelData.idx || 0)
-                                    visible: flopMatchesFilter(flopPill.bStr)
-                                    width: 78; height: 28; radius: 6
-                                    property bool cur: Number(st.flopIdx) === flopPill.fIdx
-                                    color: cur ? "#1D4ED8" : Theme.bgElevated
-                                    border.color: cur ? "#60A5FA" : "#2F9E66"
-                                    border.width: 1
-                                    Row {
-                                        anchors.centerIn: parent
-                                        spacing: 2
-                                        Repeater {
-                                            model: flopPill.bStr.length >= 6 ? [
-                                                flopPill.bStr.substring(0, 2),
-                                                flopPill.bStr.substring(2, 4),
-                                                flopPill.bStr.substring(4, 6)
-                                            ] : []
-                                            Text {
-                                                text: modelData.charAt(0) + suitSymbol(modelData)
-                                                color: flopPill.cur ? "#FFFFFF" : suitColor(modelData)
-                                                font.family: Theme.fontMono
-                                                font.pixelSize: 11
-                                                font.weight: Font.Bold
-                                            }
+                        delegate: Item {
+                            width: flopGridView.cellWidth
+                            height: flopGridView.cellHeight
+                            property string bStr: String(modelData.label || "")
+                            property int fIdx: Number(modelData.idx || 0)
+                            property bool cur: Number(st.flopIdx) === fIdx
+                            Rectangle {
+                                anchors.fill: parent
+                                anchors.margins: 3
+                                radius: 6
+                                color: cur ? "#1D4ED8" : (fpItemMa.containsMouse ? "#1E293B" : Theme.bgElevated)
+                                border.color: cur ? "#60A5FA" : (fpItemMa.containsMouse ? "#38BDF8" : "#2F9E66")
+                                border.width: 1
+                                Row {
+                                    anchors.centerIn: parent
+                                    spacing: 2
+                                    Repeater {
+                                        model: bStr.length >= 6 ? [
+                                            bStr.substring(0, 2),
+                                            bStr.substring(2, 4),
+                                            bStr.substring(4, 6)
+                                        ] : []
+                                        Text {
+                                            text: modelData.charAt(0) + suitSymbol(modelData)
+                                            color: cur ? "#FFFFFF" : suitColor(modelData)
+                                            font.family: Theme.fontMono
+                                            font.pixelSize: 11
+                                            font.weight: Font.Bold
                                         }
                                     }
-                                    MouseArea {
-                                        anchors.fill: parent
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: {
-                                            selectedCellIdx = -1
-                                            flopPickerOpen = false
-                                            tr.setExplorerFlop(flopPill.fIdx)
-                                        }
+                                }
+                                MouseArea {
+                                    id: fpItemMa
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        selectedCellIdx = -1
+                                        flopPickerOpen = false
+                                        tr.setExplorerFlop(fIdx)
                                     }
                                 }
                             }
