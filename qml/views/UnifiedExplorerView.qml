@@ -527,15 +527,24 @@ Item {
         }
     }
 
-    Keys.onEscapePressed: {
-        if (rangeSearchInput.activeFocus) {
-            root.forceActiveFocus()
-        } else if (flopPickerOpen) {
-            flopPickerOpen = false
-        } else if (rangeFilterActive) {
-            rangeSearchText = ""
-        } else if (studio.explorerCanReturn) {
-            studio.returnFromExplorer()
+    onVisibleChanged: {
+        if (visible) root.forceActiveFocus()
+    }
+
+    Shortcut {
+        sequence: "Escape"
+        enabled: root.visible
+        context: Qt.WindowShortcut
+        onActivated: {
+            if (rangeSearchInput.activeFocus) {
+                root.forceActiveFocus()
+            } else if (flopPickerOpen) {
+                flopPickerOpen = false
+            } else if (rangeFilterActive) {
+                rangeSearchText = ""
+            } else if (studio.explorerCanReturn) {
+                studio.returnFromExplorer()
+            }
         }
     }
 

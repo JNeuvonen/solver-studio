@@ -142,12 +142,12 @@ Item {
         root.forceActiveFocus()
     }
 
-    function openRangeInspector(dec) {
+    function openRangeInspector(dec, historyIdx) {
         if (root.isPlo4Active()) {
             root.openPlo4ExplorerForCurrentNode()
             return
         }
-        root.openSimExplorerFromDecision(0)
+        root.openSimExplorerFromDecision(historyIdx !== undefined ? historyIdx : 0)
     }
 
     function closeRangeInspector() {
@@ -2541,7 +2541,7 @@ Item {
                                 anchors.fill: parent
                                 hoverEnabled: true
                                 cursorShape: Qt.PointingHandCursor
-                                onClicked: root.openRangeInspector(decRow.decData)
+                                onClicked: root.openRangeInspector(decRow.decData, index)
                             }
                         }
                     }
