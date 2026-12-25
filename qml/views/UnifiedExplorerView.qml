@@ -22,7 +22,37 @@ Item {
                          : (curPt === 0 || curPt === 4) ? 2 : 3
     property int selectedCellIdx: -1   // Locked cell (-1 = unlocked, hover updates freely!)
     property int hoveredCellIdx: -1
+    property int isolatedActionIdx: -1 // Right-click / Shift+click action pill to isolate that sizing's range
     property bool deltaMode: false     // Compare Δ Heatmap mode ([D])
+
+    function filterCombosForIsolation(combos, isoIdx) {
+        if (isoIdx < 0 || !combos || combos.length === 0) return combos || []
+        var out = []
+        for (var i = 0; i < combos.length; ++i) {
+            var c = combos[i]
+            var p = (c.probs && isoIdx < c.probs.length) ? Number(c.probs[isoIdx] || 0) : 0.0
+            var w = Number(c.reach || 0) * (p / 100.0)
+            if (w >= 0.005) out.push(c)
+        }
+        out.sort(function(a, b) {
+            var pa = (a.probs && isoIdx < a.probs.length) ? Number(a.probs[isoIdx] || 0) : 0.0
+            var pb = (b.probs && isoIdx < b.probs.length) ? Number(b.probs[isoIdx] || 0) : 0.0
+            return (Number(b.reach || 0) * pb) - (Number(a.reach || 0) * pa)
+        })
+        return out
+    }
+
+    function isolatedActionInfo(filtPanel, isoIdx) {
+        if (isoIdx < 0 || !filtPanel || !filtPanel.summary) return null
+        for (var i = 0; i < filtPanel.summary.length; ++i) {
+            var s = filtPanel.summary[i]
+            if (Number(s.index) === isoIdx || i === isoIdx) {
+                var combos = Number(filtPanel.totalCombos || 0) * (Number(s.pct || 0) / 100.0)
+                return { label: s.label || "", color: s.color || Theme.accent, pct: Number(s.pct || 0), combos: combos }
+            }
+        }
+        return null
+    }
     property string rangeSearchText: ""
     property bool rangeFilterActive: rangeSearchText.trim().length > 0
     property var searchMask: computeSearchMask(rangeSearchText, st.boardList || [])
@@ -483,6 +513,7 @@ Item {
     }
 
     onStChanged: {
+        isolatedActionIdx = -1
         if (st && st.heroCell !== undefined && Number(st.heroCell) >= 0) {
             hoveredCellIdx = Number(st.heroCell)
         }
@@ -540,6 +571,8 @@ Item {
                 root.forceActiveFocus()
             } else if (flopPickerOpen) {
                 flopPickerOpen = false
+            } else if (isolatedActionIdx >= 0) {
+                isolatedActionIdx = -1
             } else if (rangeFilterActive) {
                 rangeSearchText = ""
             } else if (studio.explorerCanReturn) {
@@ -1399,7 +1432,7 @@ Item {
                             }
                         }
 
-                        // Clickable action step pills (steps both L and R down the tree; shows filtered % when filter active!)
+                        // Clickable action step pills (left-click steps tree; right-click / Shift+click isolates sizing range)
                         Flow {
                             width: parent.width
                             spacing: 5
@@ -1408,10 +1441,13 @@ Item {
                                 Rectangle {
                                     id: cmpActPill
                                     required property var modelData
+                                    required property int index
+                                    property bool isIso: isolatedActionIdx === cmpActPill.index
                                     height: 22; width: capLbl.implicitWidth + 14; radius: 4
-                                    color: Theme.bgCanvas
-                                    border.color: cmpActPill.modelData.isTerminal ? Theme.borderSubtle : (cmpActPill.modelData.color || Theme.borderDefault)
-                                    opacity: cmpActPill.modelData.isTerminal ? 0.55 : 1.0
+                                    color: cmpActPill.isIso ? "#1E293B" : Theme.bgCanvas
+                                    border.color: cmpActPill.isIso ? "#FFFFFF" : (cmpActPill.modelData.isTerminal ? Theme.borderSubtle : (cmpActPill.modelData.color || Theme.borderDefault))
+                                    border.width: cmpActPill.isIso ? 2 : 1
+                                    opacity: (isolatedActionIdx >= 0 && !cmpActPill.isIso) ? 0.42 : (cmpActPill.modelData.isTerminal ? 0.65 : 1.0)
                                     Text {
                                         id: capLbl
                                         anchors.centerIn: parent
@@ -1421,16 +1457,24 @@ Item {
                                     }
                                     MouseArea {
                                         anchors.fill: parent
-                                        enabled: !cmpActPill.modelData.isTerminal
-                                        cursorShape: cmpActPill.modelData.isTerminal ? Qt.ArrowCursor : Qt.PointingHandCursor
-                                        onClicked: { selectedCellIdx = -1; tr.explorerTakeAction(cmpActPill.modelData.index) }
+                                        acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: function(mouse) {
+                                            if (mouse.button === Qt.RightButton || (mouse.modifiers & Qt.ShiftModifier)) {
+                                                isolatedActionIdx = (isolatedActionIdx === cmpActPill.index) ? -1 : cmpActPill.index
+                                            } else if (!cmpActPill.modelData.isTerminal) {
+                                                isolatedActionIdx = -1
+                                                selectedCellIdx = -1
+                                                tr.explorerTakeAction(cmpActPill.modelData.index)
+                                            }
+                                        }
                                     }
                                 }
                             }
                         }
                     }
 
-                    // Action Legend Pills (Single mode — recalculates live when search filter is active!)
+                    // Action Legend Pills (Single mode — left-click steps tree; right-click / Shift+click isolates sizing!)
                     Flow {
                         visible: !isCompare && !Boolean(st.awaitingRunout)
                         Layout.fillWidth: true
@@ -1446,18 +1490,42 @@ Item {
                                 color: "#FFFFFF"; font.family: Theme.fontMono; font.pixelSize: 10; font.weight: Font.Bold
                             }
                         }
+                        Rectangle {
+                            id: isoBadge
+                            property var info: isolatedActionInfo(filtPrimary, isolatedActionIdx)
+                            visible: info !== null
+                            height: 28; width: isoBadgeTxt.implicitWidth + 16; radius: 6
+                            color: "#1E293B"
+                            border.color: info ? info.color : "#38BDF8"
+                            border.width: 1.5
+                            Text {
+                                id: isoBadgeTxt
+                                anchors.centerIn: parent
+                                text: isoBadge.info
+                                      ? ("ISOLATED: " + isoBadge.info.label + " · " + isoBadge.info.combos.toFixed(1) + "c  ✕")
+                                      : ""
+                                color: "#FFFFFF"; font.family: Theme.fontMono; font.pixelSize: 10; font.weight: Font.Bold
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: isolatedActionIdx = -1
+                            }
+                        }
                         Repeater {
                             model: filtPrimary.summary || []
                             Rectangle {
                                 id: actPill
                                 required property var modelData
+                                required property int index
+                                property bool isIso: isolatedActionIdx === actPill.index
                                 height: 28
                                 width: apRow.implicitWidth + 18
                                 radius: 6
-                                color: apMa.containsMouse && !actPill.modelData.isTerminal ? "#1E293B" : Theme.bgCanvas
-                                border.color: actPill.modelData.isTerminal ? Theme.borderSubtle : (actPill.modelData.color || Theme.borderDefault)
-                                border.width: 1
-                                opacity: actPill.modelData.isTerminal ? 0.6 : 1.0
+                                color: actPill.isIso ? "#1E293B" : (apMa.containsMouse ? "#1E293B" : Theme.bgCanvas)
+                                border.color: actPill.isIso ? "#FFFFFF" : (actPill.modelData.isTerminal ? Theme.borderSubtle : (actPill.modelData.color || Theme.borderDefault))
+                                border.width: actPill.isIso ? 2 : 1
+                                opacity: (isolatedActionIdx >= 0 && !actPill.isIso) ? 0.42 : (actPill.modelData.isTerminal ? 0.65 : 1.0)
 
                                 Row {
                                     id: apRow
@@ -1480,14 +1548,28 @@ Item {
                                     id: apMa
                                     anchors.fill: parent
                                     hoverEnabled: true
-                                    enabled: !actPill.modelData.isTerminal
-                                    cursorShape: actPill.modelData.isTerminal ? Qt.ArrowCursor : Qt.PointingHandCursor
-                                    onClicked: {
-                                        selectedCellIdx = -1
-                                        tr.explorerTakeAction(actPill.modelData.index)
+                                    acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: function(mouse) {
+                                        if (mouse.button === Qt.RightButton || (mouse.modifiers & Qt.ShiftModifier)) {
+                                            isolatedActionIdx = (isolatedActionIdx === actPill.index) ? -1 : actPill.index
+                                        } else if (!actPill.modelData.isTerminal) {
+                                            isolatedActionIdx = -1
+                                            selectedCellIdx = -1
+                                            tr.explorerTakeAction(actPill.modelData.index)
+                                        }
                                     }
                                 }
                             }
+                        }
+                        Text {
+                            visible: isolatedActionIdx < 0 && (filtPrimary.summary || []).length > 0
+                            height: 28
+                            verticalAlignment: Text.AlignVCenter
+                            text: "Right-click action to isolate range"
+                            color: Theme.textMuted
+                            font.family: Theme.fontMono
+                            font.pixelSize: 9
                         }
                     }
 
@@ -1582,17 +1664,20 @@ Item {
                                 property bool isHero: Number(st.heroCell) === mCell.index
                                 property bool isMatch: !rangeFilterActive || (searchMask && searchMask[mCell.index])
                                 property real reachFrac: Math.max(0.0, Math.min(1.0, Number(mCell.modelData.reach || 0)))
+                                property bool isoOn: isolatedActionIdx >= 0 && mCell.modelData.probs && isolatedActionIdx < mCell.modelData.probs.length
+                                property real isoProb: isoOn ? Math.max(0.0, Math.min(1.0, Number(mCell.modelData.probs[isolatedActionIdx] || 0) / 100.0)) : 1.0
+                                property real effFill: mCell.reachFrac * mCell.isoProb
 
                                 width: singleMatrixHost.cSize
                                 height: singleMatrixHost.cSize
                                 radius: 3
-                                color: mCell.isMatch ? "#1A202B" : "#0D1016"
+                                color: (mCell.isMatch && (!mCell.isoOn || mCell.effFill >= 0.005)) ? "#1A202B" : "#0D1016"
                                 clip: true
                                 border.width: mCell.isLocked ? 2 : (mCell.isHero ? 2 : (mCellMa.containsMouse && mCell.isMatch ? 1.5 : 0))
                                 border.color: mCell.isLocked ? "#38BDF8" : (mCell.isHero ? "#F0B93A" : "#FFFFFF")
 
                                 Item {
-                                    visible: mCell.isMatch && mCell.reachFrac >= 0.005
+                                    visible: mCell.isMatch && !mCell.isoOn && mCell.reachFrac >= 0.005
                                     anchors.left: parent.left
                                     anchors.right: parent.right
                                     anchors.bottom: parent.bottom
@@ -1611,10 +1696,22 @@ Item {
                                     }
                                 }
 
+                                Rectangle {
+                                    visible: mCell.isMatch && mCell.isoOn && mCell.effFill >= 0.005
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.bottom: parent.bottom
+                                    height: Math.max(2, Math.round(parent.height * mCell.effFill))
+                                    color: (mCell.modelData.colors && isolatedActionIdx >= 0 && isolatedActionIdx < mCell.modelData.colors.length)
+                                           ? mCell.modelData.colors[isolatedActionIdx] : Theme.accent
+                                }
+
                                 Text {
                                     anchors.centerIn: parent
                                     text: mCell.modelData.hand || ""
-                                    color: !mCell.isMatch ? "#262C38" : (mCell.reachFrac >= 0.03 ? "#FFFFFF" : "#556075")
+                                    color: !mCell.isMatch ? "#262C38"
+                                         : (mCell.isoOn ? (mCell.effFill >= 0.02 ? "#FFFFFF" : (mCell.effFill >= 0.005 ? "#94A3B8" : "#262C38"))
+                                                        : (mCell.reachFrac >= 0.03 ? "#FFFFFF" : "#556075"))
                                     font.family: Theme.fontMono
                                     font.pixelSize: Math.max(9, Math.min(12, Math.floor(singleMatrixHost.cSize * 0.30)))
                                     font.weight: Font.Bold
@@ -1648,7 +1745,7 @@ Item {
                     property var inspectCell: (inspectIdx >= 0 && filtPrimary.cells && inspectIdx < filtPrimary.cells.length)
                                               ? filtPrimary.cells[inspectIdx] : null
                     property var inspectCombos: (inspectIdx >= 0 && curStreet >= 0)
-                                                ? filterComboList(tr.explorerCombosForCell(inspectIdx), rangeSearchText, st.boardList || [])
+                                                ? filterCombosForIsolation(filterComboList(tr.explorerCombosForCell(inspectIdx), rangeSearchText, st.boardList || []), isolatedActionIdx)
                                                 : []
 
                     ColumnLayout {
@@ -1947,8 +2044,10 @@ Item {
                                         border.width: (cCellL.isLocked || (cCellL.isHov && cCellL.isMatch)) ? 2 : 1
                                         clip: true
                                         property real rf: Math.max(0, Math.min(1, Number(modelData.reach || 0)))
+                                        property bool isoOn: isolatedActionIdx >= 0 && cCellL.modelData.probs && isolatedActionIdx < cCellL.modelData.probs.length
+                                        property real effFill: cCellL.rf * (isoOn ? Math.max(0, Math.min(1, Number(cCellL.modelData.probs[isolatedActionIdx] || 0) / 100.0)) : 1.0)
                                         Row {
-                                            visible: cCellL.isMatch
+                                            visible: cCellL.isMatch && !cCellL.isoOn
                                             anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
                                             height: parent.height * cCellL.rf
                                             Repeater {
@@ -1960,10 +2059,17 @@ Item {
                                                 }
                                             }
                                         }
+                                        Rectangle {
+                                            visible: cCellL.isMatch && cCellL.isoOn && cCellL.effFill >= 0.005
+                                            anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
+                                            height: Math.max(2, parent.height * cCellL.effFill)
+                                            color: (cCellL.modelData.colors && isolatedActionIdx >= 0 && isolatedActionIdx < cCellL.modelData.colors.length)
+                                                   ? cCellL.modelData.colors[isolatedActionIdx] : Theme.accent
+                                        }
                                         Text {
                                             anchors.centerIn: parent
                                             text: cCellL.modelData.hand || ""
-                                            color: !cCellL.isMatch ? "#262C38" : (cCellL.rf > 0.05 ? "#FFFFFF" : "#556075")
+                                            color: !cCellL.isMatch ? "#262C38" : (cCellL.effFill > 0.02 ? "#FFFFFF" : (cCellL.isoOn ? "#262C38" : "#556075"))
                                             font.family: Theme.fontMono
                                             font.pixelSize: Math.max(8, Math.min(11, Math.floor(parent.width * 0.28)))
                                             font.weight: Font.Bold
@@ -2040,8 +2146,10 @@ Item {
                                         border.width: (cCellR.isLocked || (cCellR.isHov && cCellR.isMatch)) ? 2 : 1
                                         clip: true
                                         property real rf: Math.max(0, Math.min(1, Number(modelData.reach || 0)))
+                                        property bool isoOn: isolatedActionIdx >= 0 && cCellR.modelData.probs && isolatedActionIdx < cCellR.modelData.probs.length
+                                        property real effFill: cCellR.rf * (isoOn ? Math.max(0, Math.min(1, Number(cCellR.modelData.probs[isolatedActionIdx] || 0) / 100.0)) : 1.0)
                                         Row {
-                                            visible: cCellR.isMatch
+                                            visible: cCellR.isMatch && !cCellR.isoOn
                                             anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
                                             height: parent.height * cCellR.rf
                                             Repeater {
@@ -2053,10 +2161,17 @@ Item {
                                                 }
                                             }
                                         }
+                                        Rectangle {
+                                            visible: cCellR.isMatch && cCellR.isoOn && cCellR.effFill >= 0.005
+                                            anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
+                                            height: Math.max(2, parent.height * cCellR.effFill)
+                                            color: (cCellR.modelData.colors && isolatedActionIdx >= 0 && isolatedActionIdx < cCellR.modelData.colors.length)
+                                                   ? cCellR.modelData.colors[isolatedActionIdx] : Theme.accent
+                                        }
                                         Text {
                                             anchors.centerIn: parent
                                             text: cCellR.modelData.hand || ""
-                                            color: !cCellR.isMatch ? "#262C38" : (cCellR.rf > 0.05 ? "#FFFFFF" : "#556075")
+                                            color: !cCellR.isMatch ? "#262C38" : (cCellR.effFill > 0.02 ? "#FFFFFF" : (cCellR.isoOn ? "#262C38" : "#556075"))
                                             font.family: Theme.fontMono
                                             font.pixelSize: Math.max(8, Math.min(11, Math.floor(parent.width * 0.28)))
                                             font.weight: Font.Bold
