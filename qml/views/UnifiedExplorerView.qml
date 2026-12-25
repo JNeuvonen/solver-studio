@@ -219,7 +219,31 @@ Item {
         var isPair = (r0 === r1)
         var isSuited = (!isPair && s0 === s1)
 
-        // Exact card blocker like As, Kh, 9d
+        // Monker board-relative suit symbols: ^ (FD suit: 2 on board), £ (flush suit: 3+ on board), ~ (BDFD suit: 1 on flop)
+        if (bInfo && bInfo.ranks.length >= 3 && (tag.indexOf("^") >= 0 || tag.indexOf("£") >= 0 || tag.indexOf("~") >= 0)) {
+            var matchBoardSuit = function(sym, suitCh) {
+                var cnt = bInfo.suitCnt[suitCh] || 0
+                if (sym === "£") return cnt >= 3
+                if (sym === "^") return cnt === 2
+                if (sym === "~") return cnt === 1
+                return false
+            }
+            if (tag.length === 1) {
+                return matchBoardSuit(tag, s0) || matchBoardSuit(tag, s1)
+            }
+            if (tag.length === 2) {
+                var b0 = tag.charAt(0), b1 = tag.charAt(1)
+                if (b0 === b1 && (b0 === "^" || b0 === "£" || b0 === "~")) {
+                    return isSuited && matchBoardSuit(b0, s0)
+                }
+                if (rankVal(b0) > 0 && (b1 === "^" || b1 === "£" || b1 === "~")) {
+                    var rv = rankVal(b0)
+                    return (r0 === rv && matchBoardSuit(b1, s0)) || (r1 === rv && matchBoardSuit(b1, s1))
+                }
+            }
+        }
+
+        // Exact card blocker like As, Kh, 9d, qs
         if (tag.length === 2 && rankVal(tag.charAt(0)) > 0 && "shdc".indexOf(tag.charAt(1).toLowerCase()) >= 0) {
             var tc = tag.charAt(0).toUpperCase() + tag.charAt(1).toLowerCase()
             return (c0.charAt(0).toUpperCase() + s0 === tc) || (c1.charAt(0).toUpperCase() + s1 === tc)
@@ -258,16 +282,24 @@ Item {
             var r1Only = rankVal(t.charAt(0))
             return r0 === r1Only || r1 === r1Only
         }
-        // Monker $ syntax & standard aliases
-        if (t === ":s" || t === "$s" || t === "suited") return isSuited
-        if (t === ":o" || t === "$o" || t === "offsuit") return !isPair && !isSuited
-        if (t === "pp" || t === "pairs" || t === ":pp" || t === "$p" || t === ":pair" && false) return isPair
+        // Monker $ syntax & PPT aliases
+        if (t === ":s" || t === "$s" || t === "xx" || t === "suited" || t === ":suited") return isSuited
+        if (t === ":o" || t === "$o" || t === "xy" || t === "offsuit" || t === ":offsuit") return !isPair && !isSuited
+        if (t === "pp" || t === "rr" || t === "pairs" || t === ":pp" || t === "$p") return isPair
         if (t === "bw" || t === "broadway" || t === ":bw" || t === "$b") return hi >= 10 && lo >= 10
+        if (t === "$m") return hi <= 10 && lo >= 7
+        if (t === "$l") return hi <= 6
+        if (t === "$n") return lo < 10
         if (t === "sc" || t === ":sc" || t === "$c") return isSuited && (hi - lo === 1)
+        if (t === "$0g" || t === "conn") return !isPair && (hi - lo === 1)
+        if (t === "$1g") return !isPair && (hi - lo === 2)
+        if (t === "$2g") return !isPair && (hi - lo === 3)
         if (t === ":spade" || t === ":spades") return s0 === "s" || s1 === "s"
         if (t === ":heart" || t === ":hearts") return s0 === "h" || s1 === "h"
         if (t === ":diamond" || t === ":diamonds") return s0 === "d" || s1 === "d"
         if (t === ":club" || t === ":clubs") return s0 === "c" || s1 === "c"
+        if (t.indexOf(">") === 0 && t.length === 2 && rankVal(t.charAt(1)) > 0) return hi > rankVal(t.charAt(1))
+        if (t.indexOf("<") === 0 && t.length === 2 && rankVal(t.charAt(1)) > 0) return hi < rankVal(t.charAt(1))
 
         // Monker wildcard + rank shorthand: 9x, 9xs, 9xo, T*, *T, T*s, T*o, T$s, T$o
         if (t.length >= 2 && t.length <= 3 && (t.charAt(1) === "x" || t.charAt(1) === "*") && rankVal(t.charAt(0)) > 0) {
@@ -412,24 +444,71 @@ Item {
     function comboMatchesQuery(c0, c1, queryStr, bInfo) {
         var q = String(queryStr || "").trim()
         if (q.length === 0) return true
-        var orParts = q.split(/[,|]+/)
-        for (var oi = 0; oi < orParts.length; ++oi) {
-            var clause = orParts[oi].trim()
-            if (clause.length === 0) continue
-            var andTerms = clause.split(/[&\s]+/)
-            var allOk = true
-            for (var ai = 0; ai < andTerms.length; ++ai) {
-                var term = andTerms[ai].trim()
-                if (term.length === 0) continue
-                var neg = false
-                if (term.charAt(0) === "!") { neg = true; term = term.substring(1) }
-                if (term.length === 0) continue
-                var hit = evalComboTag(c0, c1, term, bInfo)
-                if (neg ? hit : !hit) { allOk = false; break }
-            }
-            if (allOk) return true
+        var colonKeywords = {
+            quads:1, fh:1, flush:1, straight:1, set:1, trips:1, "2p":1, op:1, tp:1, mp:1, bp:1,
+            pair:1, fd:1, nfd:1, bdfd:1, oesd:1, gs:1, sd:1, draw:1, air:1,
+            spade:1, spades:1, heart:1, hearts:1, diamond:1, diamonds:1, club:1, clubs:1,
+            suited:1, offsuit:1, pp:1, bw:1, sc:1
         }
-        return false
+        // Recursive parser supporting Monker parentheses (), OR (, |), AND (space, &, :), and NOT (!)
+        var evalExpr = function(expr) {
+            var s = expr.trim()
+            if (s.length === 0) return true
+            // Split top-level OR (, or |)
+            var orParts = []
+            var depth = 0, start = 0
+            for (var i = 0; i < s.length; ++i) {
+                var ch = s.charAt(i)
+                if (ch === "(") depth++
+                else if (ch === ")") depth = Math.max(0, depth - 1)
+                else if (depth === 0 && (ch === "," || ch === "|")) {
+                    orParts.push(s.substring(start, i))
+                    start = i + 1
+                }
+            }
+            orParts.push(s.substring(start))
+            if (orParts.length > 1) {
+                for (var oi = 0; oi < orParts.length; ++oi) {
+                    if (orParts[oi].trim().length > 0 && evalExpr(orParts[oi])) return true
+                }
+                return false
+            }
+
+            // Split top-level AND (whitespace, &, or Monker :)
+            var andParts = []
+            depth = 0; start = 0
+            for (var j = 0; j < s.length; ++j) {
+                var cj = s.charAt(j)
+                if (cj === "(") depth++
+                else if (cj === ")") depth = Math.max(0, depth - 1)
+                else if (depth === 0 && (cj === " " || cj === "\t" || cj === "&" || cj === ":")) {
+                    var seg = s.substring(start, j).trim()
+                    if (seg.length > 0) andParts.push({ raw: seg, fromColon: (start > 0 && s.charAt(start - 1) === ":") })
+                    start = j + 1
+                }
+            }
+            var tail = s.substring(start).trim()
+            if (tail.length > 0) andParts.push({ raw: tail, fromColon: (start > 0 && s.charAt(start - 1) === ":") })
+
+            for (var ai = 0; ai < andParts.length; ++ai) {
+                var term = andParts[ai].raw
+                var fromColon = andParts[ai].fromColon
+                var neg = false
+                if (term.charAt(0) === "!") { neg = true; term = term.substring(1).trim() }
+                if (term.length === 0) continue
+                var hit = false
+                if (term.charAt(0) === "(" && term.charAt(term.length - 1) === ")") {
+                    hit = evalExpr(term.substring(1, term.length - 1))
+                } else {
+                    var low = term.toLowerCase()
+                    var tagToEval = (fromColon && colonKeywords[low]) ? (":" + term) : term
+                    hit = evalComboTag(c0, c1, tagToEval, bInfo)
+                }
+                if (neg ? hit : !hit) return false
+            }
+            return true
+        }
+        return evalExpr(q)
     }
 
     function computeSearchMask(queryStr, boardList) {
@@ -1162,7 +1241,7 @@ Item {
                         id: rangeSearchInput
                         Layout.preferredWidth: 210
                         Layout.preferredHeight: 28
-                        placeholderText: "Monker filter: T, 9x, JJ+, :tp, :fd, A$s [/]"
+                        placeholderText: "Monker: q5:qs, AK:Ah, JJ+:s, (A*,K*):!s, A^, :tp, :fd [/]"
                         text: rangeSearchText
                         onTextChanged: rangeSearchText = text
                         color: Theme.textPrimary
