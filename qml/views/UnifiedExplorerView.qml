@@ -23,7 +23,103 @@ Item {
     property int selectedCellIdx: -1   // Locked cell (-1 = unlocked, hover updates freely!)
     property int hoveredCellIdx: -1
     property int isolatedActionIdx: -1 // Right-click / Shift+click action pill to isolate that sizing's range
+    property int matrixViewMode: 0     // 0=Strategy, 1=EV (bb), 2=EV Δ (line comparison) [M]
     property bool deltaMode: false     // Compare Δ Heatmap mode ([D])
+
+    function evHeatColor(norm) {
+        var t = Math.max(0.0, Math.min(1.0, Number(norm || 0)))
+        if (t < 0.5) {
+            var u = t * 2.0
+            return Qt.rgba(0.45 * (1 - u) + 0.14 * u, 0.16 * (1 - u) + 0.24 * u, 0.20 * (1 - u) + 0.34 * u, 0.92)
+        }
+        var v = (t - 0.5) * 2.0
+        return Qt.rgba(0.14 * (1 - v) + 0.08 * v, 0.24 * (1 - v) + 0.62 * v, 0.34 * (1 - v) + 0.42 * v, 0.94)
+    }
+
+    function cellEvDelta(cell, isoIdx) {
+        if (!cell || !cell.hasEv || !cell.evs || cell.evs.length < 2) return null
+        var evs = cell.evs
+        if (isoIdx >= 0 && isoIdx < evs.length) {
+            var target = Number(evs[isoIdx] || 0)
+            var bestOther = -1e9
+            for (var i = 0; i < evs.length; ++i) {
+                if (i !== isoIdx) bestOther = Math.max(bestOther, Number(evs[i] || 0))
+            }
+            return target - bestOther
+        }
+        // Default when no action isolated: best aggressive line minus best passive (Check/Call) line
+        var bestAgg = -1e9, bestPass = -1e9
+        var lbls = cell.labels || []
+        for (var j = 0; j < evs.length; ++j) {
+            var l = String(lbls[j] || "").toLowerCase()
+            var v = Number(evs[j] || 0)
+            if (l.indexOf("fold") >= 0) continue
+            if (l.indexOf("check") >= 0 || l.indexOf("call") >= 0) bestPass = Math.max(bestPass, v)
+            else bestAgg = Math.max(bestAgg, v)
+        }
+        if (bestAgg > -1e8 && bestPass > -1e8) return bestAgg - bestPass
+        var mx = -1e9, mn = 1e9
+        for (var k = 0; k < evs.length; ++k) {
+            var kv = Number(evs[k] || 0)
+            if (kv > mx) mx = kv
+            if (kv < mn) mn = kv
+        }
+        return mx - mn
+    }
+
+    function evDeltaColor(deltaBb, potBb) {
+        var scale = Math.max(1.5, Number(potBb || 10) * 0.12)
+        var mag = Math.min(1.0, Math.abs(deltaBb) / scale)
+        if (Math.abs(deltaBb) < 0.03) return Qt.rgba(0.18, 0.22, 0.30, 0.85)
+        if (deltaBb > 0) return Qt.rgba(0.08, 0.30 + 0.42 * mag, 0.24 + 0.22 * mag, 0.94)
+        return Qt.rgba(0.38 + 0.46 * mag, 0.14, 0.18, 0.94)
+    }
+
+    function actionRangeEvs(filtPanel) {
+        if (!filtPanel || !filtPanel.cells || !filtPanel.summary) return []
+        var na = filtPanel.summary.length
+        var num = [], den = []
+        for (var a = 0; a < na; ++a) { num.push(0.0); den.push(0.0) }
+        for (var i = 0; i < filtPanel.cells.length; ++i) {
+            var c = filtPanel.cells[i]
+            if (!c || !c.hasEv || !c.evs) continue
+            var cw = Number(c.combos || 0)
+            if (cw <= 1e-6) continue
+            for (var k = 0; k < na && k < c.evs.length; ++k) {
+                num[k] += cw * Number(c.evs[k] || 0)
+                den[k] += cw
+            }
+        }
+        var out = []
+        for (var j = 0; j < na; ++j) out.push(den[j] > 1e-6 ? (num[j] / den[j]) : null)
+        return out
+    }
+
+    function sortedCellActionEvs(cell) {
+        if (!cell || !cell.probs) return []
+        var rows = []
+        var bestEv = -1e9
+        var hasEv = Boolean(cell.hasEv && cell.evs && cell.evs.length === cell.probs.length)
+        if (hasEv) {
+            for (var i = 0; i < cell.evs.length; ++i) bestEv = Math.max(bestEv, Number(cell.evs[i] || 0))
+        }
+        for (var j = 0; j < cell.probs.length; ++j) {
+            var ev = hasEv ? Number(cell.evs[j] || 0) : 0.0
+            rows.push({
+                index: j,
+                label: (cell.labels && cell.labels[j]) ? String(cell.labels[j]) : ("Act " + j),
+                color: (cell.colors && cell.colors[j]) ? String(cell.colors[j]) : "#888",
+                pct: Number(cell.probs[j] || 0),
+                hasEv: hasEv,
+                ev: ev,
+                delta: hasEv ? (ev - bestEv) : 0.0
+            })
+        }
+        if (hasEv) {
+            rows.sort(function(a, b) { return (Math.abs(b.ev - a.ev) > 1e-4) ? (b.ev - a.ev) : (b.pct - a.pct) })
+        }
+        return rows
+    }
 
     function filterCombosForIsolation(combos, isoIdx) {
         if (isoIdx < 0 || !combos || combos.length === 0) return combos || []
@@ -560,6 +656,9 @@ Item {
             event.accepted = true
         } else if (event.key === Qt.Key_B && !isPlo4 && (curStreet >= 0 || isCompare)) {
             flopPickerOpen = !flopPickerOpen
+            event.accepted = true
+        } else if (event.key === Qt.Key_M && !isPlo4 && !isCompare) {
+            matrixViewMode = (matrixViewMode + 1) % 3
             event.accepted = true
         } else if (event.key === Qt.Key_D && !isPlo4 && isCompare) {
             deltaMode = !deltaMode
@@ -1637,11 +1736,42 @@ Item {
                         }
                     }
 
-                    // Action Legend Pills (Single mode — left-click steps tree; right-click / Shift+click isolates sizing!)
+                    // Action Legend Pills + Matrix View Mode Toggle (Single mode)
                     Flow {
                         visible: !isCompare && !Boolean(st.awaitingRunout)
                         Layout.fillWidth: true
                         spacing: 6
+                        property var actEvs: actionRangeEvs(filtPrimary)
+
+                        // Matrix View Mode segmented pills: Strategy | EV | EV Δ [M]
+                        Row {
+                            visible: curStreet >= 0
+                            spacing: 2
+                            Repeater {
+                                model: [
+                                    { id: 0, lbl: "Strategy" },
+                                    { id: 1, lbl: "EV" },
+                                    { id: 2, lbl: "EV Δ" }
+                                ]
+                                Rectangle {
+                                    height: 28; width: vmLbl.implicitWidth + 14; radius: 6
+                                    color: matrixViewMode === modelData.id ? "#1D4ED8" : Theme.bgCanvas
+                                    border.color: matrixViewMode === modelData.id ? "#60A5FA" : Theme.borderSubtle
+                                    border.width: 1
+                                    Text {
+                                        id: vmLbl; anchors.centerIn: parent
+                                        text: modelData.lbl
+                                        color: matrixViewMode === modelData.id ? "#FFFFFF" : Theme.textSecondary
+                                        font.family: Theme.fontMono; font.pixelSize: 10; font.weight: Font.Bold
+                                    }
+                                    MouseArea {
+                                        anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                                        onClicked: matrixViewMode = modelData.id
+                                    }
+                                }
+                            }
+                        }
+
                         Rectangle {
                             visible: rangeFilterActive
                             height: 28; width: fBadge.implicitWidth + 14; radius: 6
@@ -1665,7 +1795,7 @@ Item {
                                 id: isoBadgeTxt
                                 anchors.centerIn: parent
                                 text: isoBadge.info
-                                      ? ("ISOLATED: " + isoBadge.info.label + " · " + isoBadge.info.combos.toFixed(1) + "c  ✕")
+                                      ? ((matrixViewMode === 2 ? "EV Δ: " : "ISOLATED: ") + isoBadge.info.label + " · " + isoBadge.info.combos.toFixed(1) + "c  ✕")
                                       : ""
                                 color: "#FFFFFF"; font.family: Theme.fontMono; font.pixelSize: 10; font.weight: Font.Bold
                             }
@@ -1682,6 +1812,7 @@ Item {
                                 required property var modelData
                                 required property int index
                                 property bool isIso: isolatedActionIdx === actPill.index
+                                property var rangeEv: (parent.actEvs && actPill.index < parent.actEvs.length) ? parent.actEvs[actPill.index] : null
                                 height: 28
                                 width: apRow.implicitWidth + 18
                                 radius: 6
@@ -1706,6 +1837,14 @@ Item {
                                         font.pixelSize: 11
                                         font.weight: Font.Bold
                                     }
+                                    Text {
+                                        visible: actPill.rangeEv !== null
+                                        text: actPill.rangeEv !== null ? (Number(actPill.rangeEv).toFixed(1) + "bb") : ""
+                                        color: "#93C5FD"
+                                        font.family: Theme.fontMono
+                                        font.pixelSize: 10
+                                        font.weight: Font.DemiBold
+                                    }
                                 }
                                 MouseArea {
                                     id: apMa
@@ -1729,7 +1868,9 @@ Item {
                             visible: isolatedActionIdx < 0 && (filtPrimary.summary || []).length > 0
                             height: 28
                             verticalAlignment: Text.AlignVCenter
-                            text: "Right-click action to isolate range"
+                            text: matrixViewMode === 2
+                                  ? "EV Δ: Best Bet vs Check/Call (right-click sizing to compare)"
+                                  : "Right-click action to isolate · [M] EV/Δ"
                             color: Theme.textMuted
                             font.family: Theme.fontMono
                             font.pixelSize: 9
@@ -1830,17 +1971,20 @@ Item {
                                 property bool isoOn: isolatedActionIdx >= 0 && mCell.modelData.probs && isolatedActionIdx < mCell.modelData.probs.length
                                 property real isoProb: isoOn ? Math.max(0.0, Math.min(1.0, Number(mCell.modelData.probs[isolatedActionIdx] || 0) / 100.0)) : 1.0
                                 property real effFill: mCell.reachFrac * mCell.isoProb
+                                property bool showEv: matrixViewMode === 1 && curStreet >= 0 && Boolean(mCell.modelData.hasEv)
+                                property bool showDelta: matrixViewMode === 2 && curStreet >= 0 && Boolean(mCell.modelData.hasEv)
+                                property var evDeltaVal: showDelta ? cellEvDelta(mCell.modelData, isolatedActionIdx) : null
 
                                 width: singleMatrixHost.cSize
                                 height: singleMatrixHost.cSize
                                 radius: 3
-                                color: (mCell.isMatch && (!mCell.isoOn || mCell.effFill >= 0.005)) ? "#1A202B" : "#0D1016"
+                                color: (mCell.isMatch && (!mCell.isoOn || mCell.showDelta || mCell.effFill >= 0.005)) ? "#1A202B" : "#0D1016"
                                 clip: true
                                 border.width: mCell.isLocked ? 2 : (mCell.isHero ? 2 : (mCellMa.containsMouse && mCell.isMatch ? 1.5 : 0))
                                 border.color: mCell.isLocked ? "#38BDF8" : (mCell.isHero ? "#F0B93A" : "#FFFFFF")
 
                                 Item {
-                                    visible: mCell.isMatch && !mCell.isoOn && mCell.reachFrac >= 0.005
+                                    visible: mCell.isMatch && !mCell.showEv && !mCell.showDelta && !mCell.isoOn && mCell.reachFrac >= 0.005
                                     anchors.left: parent.left
                                     anchors.right: parent.right
                                     anchors.bottom: parent.bottom
@@ -1860,7 +2004,7 @@ Item {
                                 }
 
                                 Rectangle {
-                                    visible: mCell.isMatch && mCell.isoOn && mCell.effFill >= 0.005
+                                    visible: mCell.isMatch && !mCell.showEv && !mCell.showDelta && mCell.isoOn && mCell.effFill >= 0.005
                                     anchors.left: parent.left
                                     anchors.right: parent.right
                                     anchors.bottom: parent.bottom
@@ -1869,15 +2013,54 @@ Item {
                                            ? mCell.modelData.colors[isolatedActionIdx] : Theme.accent
                                 }
 
-                                Text {
+                                Rectangle {
+                                    visible: mCell.isMatch && mCell.showEv && mCell.reachFrac >= 0.005
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.bottom: parent.bottom
+                                    height: Math.max(2, Math.round(parent.height * mCell.reachFrac))
+                                    color: evHeatColor(mCell.modelData.evNorm)
+                                }
+
+                                Rectangle {
+                                    visible: mCell.isMatch && mCell.showDelta && mCell.evDeltaVal !== null && mCell.reachFrac >= 0.005
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.bottom: parent.bottom
+                                    height: Math.max(2, Math.round(parent.height * mCell.reachFrac))
+                                    color: mCell.evDeltaVal !== null ? evDeltaColor(Number(mCell.evDeltaVal), activePanel.potBb) : "#1A202B"
+                                }
+
+                                Column {
                                     anchors.centerIn: parent
-                                    text: mCell.modelData.hand || ""
-                                    color: !mCell.isMatch ? "#262C38"
-                                         : (mCell.isoOn ? (mCell.effFill >= 0.02 ? "#FFFFFF" : (mCell.effFill >= 0.005 ? "#94A3B8" : "#262C38"))
-                                                        : (mCell.reachFrac >= 0.03 ? "#FFFFFF" : "#556075"))
-                                    font.family: Theme.fontMono
-                                    font.pixelSize: Math.max(9, Math.min(12, Math.floor(singleMatrixHost.cSize * 0.30)))
-                                    font.weight: Font.Bold
+                                    spacing: 0
+                                    Text {
+                                        anchors.horizontalCenter: parent.horizontalCenter
+                                        text: mCell.modelData.hand || ""
+                                        color: !mCell.isMatch ? "#262C38"
+                                             : ((mCell.showEv || mCell.showDelta)
+                                                ? (mCell.reachFrac >= 0.03 ? "#FFFFFF" : "#556075")
+                                                : (mCell.isoOn ? (mCell.effFill >= 0.02 ? "#FFFFFF" : (mCell.effFill >= 0.005 ? "#94A3B8" : "#262C38"))
+                                                               : (mCell.reachFrac >= 0.03 ? "#FFFFFF" : "#556075")))
+                                        font.family: Theme.fontMono
+                                        font.pixelSize: Math.max(9, Math.min(12, Math.floor(singleMatrixHost.cSize * ((mCell.showEv || mCell.showDelta) ? 0.25 : 0.30))))
+                                        font.weight: Font.Bold
+                                    }
+                                    Text {
+                                        visible: mCell.isMatch && mCell.reachFrac >= 0.01 && (mCell.showEv || (mCell.showDelta && mCell.evDeltaVal !== null))
+                                        anchors.horizontalCenter: parent.horizontalCenter
+                                        text: mCell.showEv
+                                              ? Number(mCell.modelData.avgEv || 0).toFixed(1)
+                                              : (mCell.evDeltaVal !== null
+                                                 ? ((Number(mCell.evDeltaVal) >= 0 ? "+" : "") + Number(mCell.evDeltaVal).toFixed(1))
+                                                 : "")
+                                        color: mCell.showEv ? "#E2E8F0"
+                                             : (mCell.evDeltaVal !== null && Number(mCell.evDeltaVal) >= 0.05 ? "#BBF7D0"
+                                                : (mCell.evDeltaVal !== null && Number(mCell.evDeltaVal) <= -0.05 ? "#FECACA" : "#CBD5E1"))
+                                        font.family: Theme.fontMono
+                                        font.pixelSize: Math.max(7, Math.min(10, Math.floor(singleMatrixHost.cSize * 0.21)))
+                                        font.weight: Font.DemiBold
+                                    }
                                 }
 
                                 MouseArea {
@@ -1995,30 +2178,62 @@ Item {
                             }
                         }
 
-                        // Aggregate class strategy summary (color dots + % + EV)
-                        Flow {
+                        // Sorted Action EV Comparison Table (ALL legal lines: Freq %, EV bb, Δ vs Best)
+                        ColumnLayout {
                             visible: inspPanel.inspectCell !== null
                             Layout.fillWidth: true
-                            spacing: 8
+                            spacing: 3
+                            property var evRows: sortedCellActionEvs(inspPanel.inspectCell)
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                visible: parent.evRows.length > 0 && parent.evRows[0].hasEv
+                                spacing: 6
+                                Text { text: "LINE"; Layout.fillWidth: true; color: Theme.textMuted; font.family: Theme.fontMono; font.pixelSize: 8; font.weight: Font.Bold }
+                                Text { text: "FREQ"; Layout.preferredWidth: 40; horizontalAlignment: Text.AlignRight; color: Theme.textMuted; font.family: Theme.fontMono; font.pixelSize: 8; font.weight: Font.Bold }
+                                Text { text: "EV"; Layout.preferredWidth: 52; horizontalAlignment: Text.AlignRight; color: Theme.textMuted; font.family: Theme.fontMono; font.pixelSize: 8; font.weight: Font.Bold }
+                                Text { text: "Δ BEST"; Layout.preferredWidth: 54; horizontalAlignment: Text.AlignRight; color: Theme.textMuted; font.family: Theme.fontMono; font.pixelSize: 8; font.weight: Font.Bold }
+                            }
+
                             Repeater {
-                                model: (inspPanel.inspectCell && inspPanel.inspectCell.probs) ? inspPanel.inspectCell.probs : []
-                                Row {
-                                    visible: Number(modelData || 0) >= 0.5
-                                    spacing: 4
+                                model: parent.evRows
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 6
+                                    opacity: (modelData.pct >= 0.5 || modelData.hasEv) ? 1.0 : 0.45
                                     Rectangle {
                                         width: 8; height: 8; radius: 2
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        color: (inspPanel.inspectCell && inspPanel.inspectCell.colors) ? inspPanel.inspectCell.colors[index] : "#888"
+                                        color: modelData.color
                                     }
                                     Text {
-                                        property string lbl: (inspPanel.inspectCell && inspPanel.inspectCell.labels) ? inspPanel.inspectCell.labels[index] : ""
-                                        property string evTxt: (inspPanel.inspectCell && inspPanel.inspectCell.hasEv && inspPanel.inspectCell.evs && inspPanel.inspectCell.evs[index] !== undefined)
-                                                               ? (" (" + Number(inspPanel.inspectCell.evs[index]).toFixed(2) + ")") : ""
-                                        text: lbl + " " + Number(modelData || 0).toFixed(0) + "%" + evTxt
-                                        color: Theme.textPrimary
-                                        font.family: Theme.fontMono
-                                        font.pixelSize: 10
-                                        font.weight: Font.Bold
+                                        text: modelData.label
+                                        Layout.fillWidth: true
+                                        color: modelData.pct >= 1.0 ? Theme.textPrimary : Theme.textSecondary
+                                        font.family: Theme.fontMono; font.pixelSize: 10
+                                        font.weight: modelData.pct >= 1.0 ? Font.Bold : Font.Normal
+                                    }
+                                    Text {
+                                        text: Number(modelData.pct).toFixed(0) + "%"
+                                        Layout.preferredWidth: 40
+                                        horizontalAlignment: Text.AlignRight
+                                        color: modelData.pct >= 1.0 ? Theme.textPrimary : Theme.textMuted
+                                        font.family: Theme.fontMono; font.pixelSize: 10; font.weight: Font.Bold
+                                    }
+                                    Text {
+                                        visible: modelData.hasEv
+                                        text: Number(modelData.ev).toFixed(2) + "bb"
+                                        Layout.preferredWidth: 52
+                                        horizontalAlignment: Text.AlignRight
+                                        color: "#93C5FD"
+                                        font.family: Theme.fontMono; font.pixelSize: 10; font.weight: Font.Bold
+                                    }
+                                    Text {
+                                        visible: modelData.hasEv
+                                        text: modelData.delta >= -0.005 ? "Best" : (Number(modelData.delta).toFixed(2) + "bb")
+                                        Layout.preferredWidth: 54
+                                        horizontalAlignment: Text.AlignRight
+                                        color: modelData.delta >= -0.005 ? "#4ADE80" : (modelData.delta >= -0.15 ? "#CBD5E1" : "#F87171")
+                                        font.family: Theme.fontMono; font.pixelSize: 10; font.weight: Font.Bold
                                     }
                                 }
                             }
@@ -2049,7 +2264,7 @@ Item {
                                 id: comboDel
                                 required property var modelData
                                 width: ListView.view.width
-                                height: 46
+                                height: Boolean(comboDel.modelData.hasEv) ? 62 : 46
                                 radius: 6
                                 color: comboDel.modelData.isHero ? "#242A1E" : Theme.bgCanvas
                                 border.color: comboDel.modelData.isHero ? "#F0B93A" : Theme.borderSubtle
@@ -2140,6 +2355,29 @@ Item {
                                                     width: parent.width * Math.max(0, Number(modelData || 0) / 100.0)
                                                     color: (comboDel.modelData.colors && comboDel.modelData.colors[index]) ? comboDel.modelData.colors[index] : Theme.accent
                                                 }
+                                            }
+                                        }
+                                    }
+
+                                    // Per-action EV comparison strip for this exact suit combo
+                                    Row {
+                                        visible: Boolean(comboDel.modelData.hasEv && comboDel.modelData.evs)
+                                        Layout.fillWidth: true
+                                        spacing: 8
+                                        clip: true
+                                        property real cBestEv: Number(comboDel.modelData.bestEv || 0)
+                                        Repeater {
+                                            model: comboDel.modelData.evs || []
+                                            Text {
+                                                property real dEv: Number(modelData || 0) - parent.cBestEv
+                                                property string shortLbl: (comboDel.modelData.labels && comboDel.modelData.labels[index])
+                                                                          ? String(comboDel.modelData.labels[index]).replace("Bet ", "B").replace("Raise ", "R").replace("Check", "X").replace("Call", "C").replace("Fold", "F").replace("All-In", "AI")
+                                                                          : ""
+                                                text: shortLbl + " " + Number(modelData || 0).toFixed(1) + (dEv < -0.04 ? ("(" + dEv.toFixed(1) + ")") : "")
+                                                color: dEv >= -0.04 ? "#4ADE80" : (dEv >= -0.25 ? "#94A3B8" : "#F87171")
+                                                font.family: Theme.fontMono
+                                                font.pixelSize: 8
+                                                font.weight: dEv >= -0.04 ? Font.Bold : Font.Normal
                                             }
                                         }
                                     }
