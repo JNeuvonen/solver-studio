@@ -435,17 +435,21 @@ class TrainerModel : public QObject {
   bool pf_loaded_200_ = false;
   std::vector<PreflopNode> pf_nodes_50_;
   bool pf_loaded_50_ = false;
+  std::vector<PreflopNode> pf_nodes_100l_;
+  bool pf_loaded_100l_ = false;
   int cur_pf_node_ = 0;
 
-  bool isRealNlheMode() const noexcept { return trainer_mode_ == 1 || trainer_mode_ == 4 || trainer_mode_ == 5; }
+  bool isRealNlheMode() const noexcept { return trainer_mode_ == 1 || trainer_mode_ == 4 || trainer_mode_ == 5 || trainer_mode_ == 6; }
   const std::vector<PreflopNode>& activeNlhePfNodes() const noexcept {
     if (trainer_mode_ == 4) return pf_nodes_200_;
     if (trainer_mode_ == 5) return pf_nodes_50_;
+    if (trainer_mode_ == 6) return pf_nodes_100l_;
     return pf_nodes_;
   }
   bool activeNlhePfLoaded() const noexcept {
     if (trainer_mode_ == 4) return pf_loaded_200_;
     if (trainer_mode_ == 5) return pf_loaded_50_;
+    if (trainer_mode_ == 6) return pf_loaded_100l_;
     return pf_loaded_;
   }
   double nlheStartStack() const noexcept {
@@ -462,8 +466,8 @@ class TrainerModel : public QObject {
     return uses1755Pool(pt) ? flop_pool_1755_ : flop_pool_;
   }
   int canonicalFlop1755Index(const std::array<solver::Card, 3>& b) const noexcept;
-  std::array<std::vector<float>, 26> oop_ranges_1326_;
-  std::array<std::vector<float>, 26> ip_ranges_1326_;
+  std::array<std::vector<float>, 36> oop_ranges_1326_;
+  std::array<std::vector<float>, 36> ip_ranges_1326_;
   bool ranges_loaded_ = false;
 
   // Background GPU/CPU solver thread + flop cache
@@ -499,7 +503,7 @@ class TrainerModel : public QObject {
   std::thread worker_;
 
   std::mt19937_64 rng_;
-  std::array<std::vector<int>, 26> flop_bags_;
+  std::array<std::vector<int>, 36> flop_bags_;
   uint64_t hand_seq_ = 0;
 
   // Active hand state

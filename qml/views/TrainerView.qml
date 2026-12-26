@@ -553,6 +553,28 @@ Item {
 
                     Rectangle {
                         height: 28
+                        width: rp100lLbl.implicitWidth + 20
+                        radius: Theme.radiusMd
+                        color: tr.trainerMode === 6 ? "#0F766E" : Theme.bgElevated
+                        border.color: tr.trainerMode === 6 ? "#2DD4BF" : Theme.borderDefault
+                        border.width: 1
+                        Text {
+                            id: rp100lLbl
+                            anchors.centerIn: parent
+                            text: "Real Poker 100bb Limp"
+                            font.pixelSize: 12
+                            font.weight: tr.trainerMode === 6 ? Font.Bold : Font.Medium
+                            color: tr.trainerMode === 6 ? "#FFFFFF" : Theme.textSecondary
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: { root.forceActiveFocus(); tr.trainerMode = 6 }
+                        }
+                    }
+
+                    Rectangle {
+                        height: 28
                         width: rp200Lbl.implicitWidth + 20
                         radius: Theme.radiusMd
                         color: tr.trainerMode === 4 ? "#1E6F7E" : Theme.bgElevated
